@@ -1,6 +1,9 @@
 {
   "name": "git-agents",
-  "owner": { "name": "kaans" },
+  "description": "Claude Code plugin for git-agents: coordinate parallel AI agents in a git repository.",
+  "owner": {
+    "name": "kaans"
+  },
   "plugins": [
     {
       "name": "git-agents",
