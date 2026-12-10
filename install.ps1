@@ -10,10 +10,8 @@ removes all of it again; the agent refs in your repositories stay.
   .\install.ps1 -From zig-out\release -Version 0.1.0      # local archives
   .\install.ps1 -Uninstall                                 # or: update-git-agents -Uninstall
 
-While the repository is private, downloads need the GitHub CLI, signed in
-(`gh auth login`): it is used when the plain download is refused. Get the
-script itself with
-  gh api repos/kaans/git-agent/contents/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | iex
+When a plain download fails (GitHub's rate limit, a private fork), the
+GitHub CLI is used instead if it is installed and signed in.
 
 Runs in Windows PowerShell 5.1 and PowerShell 7. It never calls `exit`, so
 piped into `iex` it can't close your shell.
@@ -138,7 +136,7 @@ function Install-GitAgents {
             return
         } catch {
             if (-not (Have-Gh)) {
-                throw "could not download $name for $Version (a private repository needs the GitHub CLI, signed in)"
+                throw "could not download $name for $Version (with the GitHub CLI signed in, it is tried too)"
             }
         }
         & gh release download "v$Version" --repo $repo --pattern $name --dir $tmp --clobber

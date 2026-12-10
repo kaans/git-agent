@@ -1,5 +1,6 @@
-Third-party code in the git-agents release archives (the terminal UI,
-`git agents tui`). A build with -Dtui=false contains none of it.
+Third-party code in the git-agents release archives: the terminal UI,
+`git agents tui`, is built with these. A build with -Dtui=false contains
+none of it. git-agents itself is under LICENSE (MIT).
 
 ==============================================================================
 libvaxis  https://github.com/rockorager/libvaxis

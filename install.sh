@@ -9,8 +9,8 @@
 #   sh install.sh --from zig-out/release --version 0.1.0    # local archives
 #   sh install.sh --uninstall --prefix ~/opt                 # or: update-git-agents --uninstall
 #
-# While the repository is private, downloads need the GitHub CLI, signed
-# in (`gh auth login`): it is used when the plain download is refused.
+# When a plain download fails (GitHub's rate limit, a private fork), the
+# GitHub CLI is used instead if it is installed and signed in.
 set -eu
 
 repo='kaans/git-agent'
@@ -44,7 +44,7 @@ get() {
     elif have_gh && gh release download "v$version" --repo "$repo" --pattern "$1" --dir "$tmp" --clobber; then
         :
     else
-        die "could not download $1 for $version (a private repository needs the GitHub CLI, signed in)"
+        die "could not download $1 for $version (with the GitHub CLI signed in, it is tried too)"
     fi
 }
 

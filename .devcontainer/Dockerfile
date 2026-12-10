@@ -14,6 +14,19 @@ RUN apt-get update \
       git ca-certificates curl xz-utils file jq \
  && rm -rf /var/lib/apt/lists/*
 
+# gh: GitHub CLI, for CI runs, releases and installing from GitHub. From
+# GitHub's apt repository, as https://cli.github.com describes it.
+RUN set -eux; \
+    mkdir -p -m 755 /etc/apt/keyrings; \
+    curl -fsSL -o /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg; \
+    chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg; \
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gh; \
+    rm -rf /var/lib/apt/lists/*; \
+    gh --version
+
 RUN set -eux; \
     case "${TARGETARCH:-amd64}" in \
       amd64) ZARCH=x86_64;  ZSUM="${ZIG_SHA256_X86_64}" ;; \

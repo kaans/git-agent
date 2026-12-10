@@ -10,9 +10,10 @@
     "ZIG_LOCAL_CACHE_DIR": "/home/vscode/.cache/zig-local"
   },
   "mounts": [
-    "source=git-agents-zig-cache,target=/home/vscode/.cache/zig,type=volume"
+    "source=git-agents-zig-cache,target=/home/vscode/.cache/zig,type=volume",
+    "source=git-agents-gh-config,target=/home/vscode/.config/gh,type=volume"
   ],
-  "postCreateCommand": "sudo mkdir -p /home/vscode/.cache/zig-local && sudo chown -R vscode:vscode /home/vscode/.cache && git config --global --add safe.directory ${containerWorkspaceFolder} && zig version && git --version",
+  "postCreateCommand": "sudo mkdir -p /home/vscode/.cache/zig-local && sudo chown -R vscode:vscode /home/vscode/.cache /home/vscode/.config/gh && git config --global --add safe.directory ${containerWorkspaceFolder} && zig version && git --version && gh --version",
   "customizations": {
     "vscode": {
       "extensions": [

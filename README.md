@@ -8,6 +8,47 @@ and merge conflicts. The working tree and the index are never touched.
 
 The binary is named `git-agents`, so once it is on `PATH`, git runs it as `git agents`.
 
+## What it is for, and what not
+
+It helps when several agents (sessions, machines, developers) change files in
+the same repository at the same time: each one claims the paths it works on,
+and `git agents check` tells another agent about an overlap before it edits.
+
+- **Not for exchanging content.** A status is one line: state, plan id, paths,
+  a short message. Results, reports or questions between agents need another
+  channel.
+- **One repository at a time.** The status lives in the repository it is
+  about. An agent working in several repositories sets a status in each.
+- **A shared remote for several machines.** Agents on one machine share the
+  clone's refs; across machines they `--push` and `--fetch` through a remote
+  that accepts custom refs. Tested with GitHub; other forges (GitLab, Gitea)
+  are not verified yet. The refs are visible to everyone who can read the
+  repository.
+- **Agents call it themselves.** There is no MCP server or hook yet; a rule in
+  the agents' instructions does it, see below.
+- **Agents that are gone** stay listed as stale until their ref is deleted
+  (see [How it is stored](#how-it-is-stored)).
+
+### Telling agents to use it
+
+A rule like this in `CLAUDE.md`, `AGENTS.md` or your agents' instructions,
+with each agent's id in `$GIT_AGENTS_ID`:
+
+```markdown
+## Coordination with other agents
+
+Other agents work in this repository at the same time. `git agents` shows who
+works on what.
+
+- Before you edit files, run `git agents check --fetch --files <paths>`. Exit
+  code 1 means another agent works on them: don't edit them; tell the user.
+- When you start a task, publish what you will change:
+  `git agents status --state working --files <paths> --plan <plan-id> --msg "<what>" --push`.
+  Publish again when the paths change, and at least every 30 minutes.
+- When you are done, run `git agents status --state idle --push`; when you
+  wait for someone, `git agents status --state blocked --msg "<for what>" --push`.
+```
+
 ## Install
 
 ```sh
@@ -30,10 +71,9 @@ release's `SHA256SUMS` and unpacks it into `~/.local`. With `~/.local/bin` on
 - `update-git-agents --uninstall` (or `install.sh --uninstall --prefix <dir>`)
   removes everything it installed, and nothing else. The agent refs in your
   repositories stay.
-- While the repository is private, the plain download is refused. With the
-  [GitHub CLI](https://cli.github.com/) signed in (`gh auth login`),
-  `install.sh` and `update-git-agents` use it instead; get the script itself
-  with `gh api repos/kaans/git-agent/contents/install.sh -H "Accept: application/vnd.github.raw" | sh`.
+- If a plain download fails (GitHub's rate limit, or a private fork), the
+  [GitHub CLI](https://cli.github.com/), if installed and signed in, is used
+  instead.
 
 To install an archive by hand, unpack it into a prefix with `bin/` on your `PATH`:
 
@@ -64,10 +104,8 @@ nothing but Windows and [Git for Windows](https://git-scm.com/download/win).
 - `update-git-agents -Uninstall` (or `install.ps1 -Uninstall`) removes
   everything it installed, and nothing else, and takes `bin` out of `Path`.
   The agent refs in your repositories stay.
-- While the repository is private, the plain download is refused. With the
-  GitHub CLI signed in, `install.ps1` and `update-git-agents` use it instead;
-  get the script itself with
-  `gh api repos/kaans/git-agent/contents/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | iex`.
+- If a plain download fails, the GitHub CLI, if installed and signed in, is
+  used instead.
 - From a checkout: `powershell -ExecutionPolicy Bypass -File install.ps1`
   (Windows' default policy doesn't run script files), or with archives built
   here, `-From zig-out\release -Version 0.1.0`.
@@ -310,3 +348,8 @@ src/tui/State.zig         what the TUI shows and what input does to it (no termi
 src/tui/view.zig          draws the state with libvaxis, records what is clickable
 tests/integration/        tests against a local bare repository
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). The terminal UI is built with libvaxis and
+uucode, both MIT as well: [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

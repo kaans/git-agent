@@ -153,7 +153,7 @@ const release_dir: std.Build.InstallDir = .{ .custom = "release" };
 
 /// `git-agents-<version>-<arch>-<os>`, one per target, cross-compiled
 /// (ReleaseSafe, stripped, with the TUI). A `.tar.gz` with `bin/git-agents`,
-/// and README.md and THIRD_PARTY_LICENSES in `share/doc/git-agents/`,
+/// and LICENSE, README.md and THIRD_PARTY_LICENSES in `share/doc/git-agents/`,
 /// which install.sh unpacks into a prefix; for Windows a `.zip` with
 /// `bin/git-agents.exe` and the documents at its top. All in
 /// `zig-out/release/` with their `SHA256SUMS`. Needs `sh`, `tar` and `zip`.
@@ -183,7 +183,7 @@ fn addRelease(b: *std.Build, step: *std.Build.Step) void {
         pack.addFileArg(exe.getEmittedBin());
         // Windows has no share/: the documents go next to bin\.
         const doc_dir = if (windows) "" else "share/doc/git-agents/";
-        for ([_][]const u8{ "README.md", "THIRD_PARTY_LICENSES" }) |doc| {
+        for ([_][]const u8{ "LICENSE", "README.md", "THIRD_PARTY_LICENSES" }) |doc| {
             pack.addArgs(&.{ "f", b.fmt("{s}{s}", .{ doc_dir, doc }) });
             pack.addFileArg(b.path(doc));
         }
