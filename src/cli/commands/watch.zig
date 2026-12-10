@@ -12,6 +12,9 @@ const Backoff = @import("../../sync/backoff.zig").Backoff;
 
 pub fn run(ctx: *common.Context, opts: args.WatchArgs) !u8 {
     const tty = Io.File.stdout().isTty(ctx.io) catch false;
+    // The redraw uses escape sequences; older Windows consoles need them
+    // turned on.
+    if (tty) Io.File.stdout().enableAnsiEscapeCodes(ctx.io) catch {};
     var backoff: Backoff = .init(opts.interval_s);
     var last_snapshot: ?[]const u8 = null;
     var cycle: u32 = 0;

@@ -42,7 +42,29 @@ gh release download v0.1.0 --repo kaans/git-agent --pattern '*-x86_64-linux.tar.
 tar -xzf git-agents-0.1.0-x86_64-linux.tar.gz --strip-components=1 -C ~/.local
 ```
 
-From source (needs Zig 0.17.1):
+### Windows
+
+Releases have a zip for Windows (x86_64 and aarch64) with `bin\git-agents.exe`,
+which needs nothing but Windows and [Git for Windows](https://git-scm.com/download/win).
+`install.sh` doesn't handle it; in PowerShell:
+
+```powershell
+gh release download v0.1.0 --repo kaans/git-agent --pattern '*-x86_64-windows.zip' --pattern SHA256SUMS
+(Get-FileHash git-agents-0.1.0-x86_64-windows.zip -Algorithm SHA256).Hash   # compare with SHA256SUMS
+Expand-Archive git-agents-0.1.0-x86_64-windows.zip "$env:LOCALAPPDATA\Programs"
+$bin = "$env:LOCALAPPDATA\Programs\git-agents-0.1.0-x86_64-windows\bin"
+[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$bin", 'User')
+```
+
+In a new terminal, `git agents` then works in every repository. `--files`
+takes `src\lib` as well as `src/lib`. The TUI runs in Windows Terminal and
+the console; `watch` redraws there too. To update, unpack the new zip and
+point `Path` at its `bin`; to uninstall, delete the folder and its `Path`
+entry.
+
+### From source
+
+Needs Zig 0.17.1:
 
 ```sh
 zig build -Doptimize=ReleaseSafe --prefix ~/.local     # -> ~/.local/bin/git-agents
@@ -59,8 +81,9 @@ sh install.sh --from zig-out/release --version 0.1.0
 
 Set the version in `build.zig.zon`, commit, and push a tag `v<version>`.
 `.github/workflows/release.yml` then checks the version, runs the tests on
-Linux and macOS, cross-compiles the archives with `zig build release` and
-publishes the GitHub release with them and `SHA256SUMS`.
+Linux, macOS and Windows, cross-compiles the archives with `zig build release`
+and publishes the GitHub release with them and `SHA256SUMS`. The aarch64
+Linux and Windows builds are cross-compiled only, not tested natively.
 
 ## Commands
 
@@ -210,6 +233,26 @@ zig build test                     # unit tests (library and TUI)
 zig build test-integration         # local bare repo as remote, two simulated agents
 zig build release                  # archives for every target + SHA256SUMS in zig-out/release/
 ```
+
+### Trying it locally
+
+Two agents and a remote, all in a temporary directory:
+
+```sh
+zig build && export PATH="$PWD/zig-out/bin:$PATH"
+cd "$(mktemp -d)" && git init -q --bare remote.git
+git clone -q remote.git a && git clone -q remote.git b
+(cd a && git agents status --agent alice --state working --files src/lib/ --msg "refactor" --push)
+cd b
+git agents check --fetch --agent bob --files src/lib/util.zig   # conflict: exit 1
+git agents tui --agent bob                                       # q quits
+```
+
+A release as users get it: `zig build release`, then
+`sh install.sh --from zig-out/release --version 0.1.0 --prefix /tmp/ga` and
+`/tmp/ga/bin/git-agents version`. The Windows zips are in `zig-out/release/`
+too; run them on a Windows machine. Cross-compiled test binaries for Windows
+build with `zig build test -Dtarget=x86_64-windows`, but only run there.
 
 ### Issues
 

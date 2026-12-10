@@ -1,6 +1,7 @@
 //! Command-line parser for the git-agents subcommands.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const status_mod = @import("../protocol/status.zig");
 const State = status_mod.State;
 const refs = @import("../git/refs.zig");
@@ -282,9 +283,18 @@ const Parser = struct {
     }
 
     /// Appends the comma-separated paths of the current option.
+    /// On Windows, backslashes become slashes: git paths use slashes.
     fn fileList(p: *Parser, list: *std.ArrayList([]const u8)) ParseError!void {
         var it = std.mem.tokenizeScalar(u8, try p.value(), ',');
-        while (it.next()) |path| try list.append(p.arena, path);
+        while (it.next()) |path| {
+            if (builtin.os.tag == .windows) {
+                const copy = try p.arena.dupe(u8, path);
+                std.mem.replaceScalar(u8, copy, '\\', '/');
+                try list.append(p.arena, copy);
+            } else {
+                try list.append(p.arena, path);
+            }
+        }
     }
 
     fn checkAgent(p: *Parser, id: []const u8) ParseError![]const u8 {
@@ -381,4 +391,13 @@ test "usage errors" {
     try t.expectError(error.InvalidValue, testParse(arena, &.{ "status", "--agent", "a", "--state", "busy" }));
     try t.expectError(error.InvalidValue, testParse(arena, &.{ "watch", "--interval", "0" }));
     try t.expectError(error.InvalidValue, testParse(arena, &.{ "watch", "--interval", "soon" }));
+}
+
+test "backslashes in --files become slashes on Windows" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    const t = std.testing;
+    var arena_state: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena_state.deinit();
+    const c = (try testParse(arena_state.allocator(), &.{ "check", "--files", "src\\lib\\a.zig,docs" })).check;
+    try t.expectEqualStrings("src/lib/a.zig", c.files[0]);
 }

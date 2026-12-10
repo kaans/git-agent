@@ -3,10 +3,17 @@
 //! each other. The binary under test is `build_options.git_agents_bin`.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const build_options = @import("build_options");
 
 const t = std.testing;
 const io = t.io;
+
+/// $TMPDIR, or %TEMP% on Windows.
+fn tempDir(env: *const std.process.Environ.Map) []const u8 {
+    if (builtin.os.tag == .windows) return env.get("TEMP") orelse env.get("TMP") orelse "C:\\Windows\\Temp";
+    return env.get("TMPDIR") orelse "/tmp";
+}
 
 const Result = struct {
     code: u8,
@@ -15,7 +22,7 @@ const Result = struct {
 };
 
 /// A bare remote plus two clones, `a` (agent alice) and `b` (agent bob),
-/// in a directory below $TMPDIR (not inside this repository, which may be
+/// in a directory below the system's temporary directory (not inside this repository, which may be
 /// on a slow bind mount). The remote has one commit on `main` and a tag.
 const Fixture = struct {
     arena_state: std.heap.ArenaAllocator,
@@ -38,12 +45,12 @@ const Fixture = struct {
         var random: [8]u8 = undefined;
         io.random(&random);
         f.root = try std.fmt.allocPrint(arena, "{s}/git-agents-test-{x}", .{
-            f.env.get("TMPDIR") orelse "/tmp",
+            tempDir(&f.env),
             std.mem.readInt(u64, &random, .little),
         });
         try std.Io.Dir.cwd().createDirPath(io, f.root);
         errdefer std.Io.Dir.cwd().deleteTree(io, f.root) catch {};
-        try f.env.put("GIT_CONFIG_GLOBAL", "/dev/null");
+        try f.env.put("GIT_CONFIG_GLOBAL", if (builtin.os.tag == .windows) "NUL" else "/dev/null");
         try f.env.put("GIT_CONFIG_NOSYSTEM", "1");
         try f.env.put("GIT_TERMINAL_PROMPT", "0");
         _ = f.env.swapRemove("GIT_AGENTS_ID");

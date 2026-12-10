@@ -1,8 +1,13 @@
 # On a `vX.Y.Z` tag: checks that build.zig.zon has the tag's version, runs
-# the tests natively on Linux and macOS (x86_64 and aarch64), and only then
-# has `zig build release` cross-compile the archives for every target and
+# the tests natively on Linux (x86_64), macOS (x86_64, aarch64) and Windows
+# (x86_64), and only then has `zig build release` cross-compile the archives
+# for every target (Linux, macOS and Windows, x86_64 and aarch64) and
 # publishes the GitHub release with them and SHA256SUMS. install.sh installs
-# from there.
+# the Linux and macOS archives from there; Windows has a zip.
+#
+# The aarch64 Linux and Windows builds are cross-compiled but not tested
+# natively: their hosted runners are not available to every repository, and
+# a job waiting for a runner that never comes would hold the release.
 
 name: release
 
@@ -36,7 +41,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # The gate: every platform the release targets, natively.
+  # The gate: the platforms whose hosted runners every repository has.
   test:
     needs: check
     name: test ${{ matrix.platform.name }}
@@ -47,9 +52,9 @@ jobs:
       matrix:
         platform:
           - { name: x86_64-linux, runner: ubuntu-24.04 }
-          - { name: aarch64-linux, runner: ubuntu-24.04-arm }
           - { name: x86_64-macos, runner: macos-15-intel }
           - { name: aarch64-macos, runner: macos-15 }
+          - { name: x86_64-windows, runner: windows-2025 }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -90,6 +95,9 @@ jobs:
           "$name/bin/git-agents" help | grep -q '^usage: git agents'
           "$name/bin/git-agents" tui --help > /dev/null
           rm -rf "$name"
+          for target in aarch64-windows x86_64-windows; do
+            unzip -l "git-agents-$VERSION-$target.zip" | grep -q "git-agents-$VERSION-$target/bin/git-agents.exe"
+          done
 
       # install.sh as users run it, on these archives instead of downloads.
       - name: Install with install.sh
@@ -116,7 +124,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -- zig-out/release/*.tar.gz zig-out/release/SHA256SUMS
+          set -- zig-out/release/*.tar.gz zig-out/release/*.zip zig-out/release/SHA256SUMS
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$@"
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

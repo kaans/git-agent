@@ -15,6 +15,30 @@ concurrency:
 
 jobs:
   test:
+    name: test ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runs in release.yml only: its runners cost the most.
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      - if: runner.os == 'Linux'
+        run: zig fmt --check build.zig src tests
+      - run: zig build test --summary all
+      - run: zig build test-integration --summary all
+
+      # Without the terminal UI, which -Dtui=false builds leave out.
+      - run: zig build test -Dtui=false --summary line
+
+  # The release archives and install.sh, as release.yml uses them.
+  package:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -22,16 +46,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-
-      - run: zig fmt --check build.zig src tests
-      - run: zig build test --summary all
-      - run: zig build test-integration --summary all
-
-      # Without the terminal UI, which -Dtui=false builds leave out.
-      - run: zig build test -Dtui=false --summary line
-
-      # The release archives and install.sh, as release.yml uses them.
       - run: zig build release --summary line
+      - name: Check the archives
+        run: |
+          cd zig-out/release
+          sha256sum -c SHA256SUMS
+          version=$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' ../../build.zig.zon)
+          for target in aarch64-linux aarch64-macos x86_64-linux x86_64-macos; do
+            tar -tzf "git-agents-$version-$target.tar.gz" | grep -qx "git-agents-$version-$target/bin/git-agents"
+          done
+          for target in aarch64-windows x86_64-windows; do
+            unzip -l "git-agents-$version-$target.zip" | grep -q "git-agents-$version-$target/bin/git-agents.exe"
+          done
       - name: Install with install.sh
         run: |
           version=$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' build.zig.zon)

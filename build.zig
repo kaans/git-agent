@@ -143,17 +143,20 @@ fn addParts(
 const release_targets = [_]std.Target.Query{
     .{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .musl },
     .{ .cpu_arch = .aarch64, .os_tag = .macos },
+    .{ .cpu_arch = .aarch64, .os_tag = .windows },
     .{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .musl },
     .{ .cpu_arch = .x86_64, .os_tag = .macos },
+    .{ .cpu_arch = .x86_64, .os_tag = .windows },
 };
 
 const release_dir: std.Build.InstallDir = .{ .custom = "release" };
 
-/// `git-agents-<version>-<arch>-<os>.tar.gz`, one per target, cross-compiled
-/// (ReleaseSafe, stripped, with the TUI): `bin/git-agents`, and README.md
-/// and THIRD_PARTY_LICENSES in `share/doc/git-agents/`. All in
-/// `zig-out/release/` with their `SHA256SUMS`. install.sh unpacks one into
-/// a prefix. Needs `sh` and `tar`.
+/// `git-agents-<version>-<arch>-<os>`, one per target, cross-compiled
+/// (ReleaseSafe, stripped, with the TUI). A `.tar.gz` with `bin/git-agents`,
+/// and README.md and THIRD_PARTY_LICENSES in `share/doc/git-agents/`,
+/// which install.sh unpacks into a prefix; for Windows a `.zip` with
+/// `bin/git-agents.exe` and the documents at its top. All in
+/// `zig-out/release/` with their `SHA256SUMS`. Needs `sh`, `tar` and `zip`.
 fn addRelease(b: *std.Build, step: *std.Build.Step) void {
     const sums = b.addSystemCommand(&.{ "sh", "-c", sums_script, "sh" });
     const sums_file = sums.addOutputFileArg("SHA256SUMS");
@@ -166,8 +169,9 @@ fn addRelease(b: *std.Build, step: *std.Build.Step) void {
         exe.root_module.strip = true;
 
         const t = exe.rootModuleTarget();
+        const windows = t.os.tag == .windows;
         const name = b.fmt("git-agents-{s}-{t}-{t}", .{ zon_version, t.cpu.arch, t.os.tag });
-        const archive_name = b.fmt("{s}.tar.gz", .{name});
+        const archive_name = b.fmt("{s}.{s}", .{ name, if (windows) "zip" else "tar.gz" });
 
         const pack = b.addSystemCommand(&.{ "sh", "-c", pack_script, "sh" });
         // Keeps macOS's tar from adding ._ files with extended attributes.
@@ -175,10 +179,12 @@ fn addRelease(b: *std.Build, step: *std.Build.Step) void {
         const archive = pack.addOutputFileArg(archive_name);
         _ = pack.addOutputDirectoryArg("stage");
         pack.addArg(name);
-        pack.addArgs(&.{ "x", "bin/git-agents" });
+        pack.addArgs(&.{ "x", if (windows) "bin/git-agents.exe" else "bin/git-agents" });
         pack.addFileArg(exe.getEmittedBin());
+        // Windows has no share/: the documents go next to bin\.
+        const doc_dir = if (windows) "" else "share/doc/git-agents/";
         for ([_][]const u8{ "README.md", "THIRD_PARTY_LICENSES" }) |doc| {
-            pack.addArgs(&.{ "f", b.fmt("share/doc/git-agents/{s}", .{doc}) });
+            pack.addArgs(&.{ "f", b.fmt("{s}{s}", .{ doc_dir, doc }) });
             pack.addFileArg(b.path(doc));
         }
 
@@ -189,7 +195,8 @@ fn addRelease(b: *std.Build, step: *std.Build.Step) void {
 
 /// `sh -c pack_script sh <archive> <stage dir> <name> [<kind> <path> <source>]...`
 /// puts each source at `<name>/<path>` in the stage directory, then
-/// archives `<name>`. Kinds: `f` a file, `x` an executable.
+/// archives `<name>` by the archive's extension. Kinds: `f` a file, `x` an
+/// executable.
 const pack_script =
     \\set -eu
     \\archive="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -207,7 +214,10 @@ const pack_script =
     \\done
     \\cd "$stage"
     \\rm -f "$archive"
-    \\tar -czf "$archive" "$name"
+    \\case $archive in
+    \\  *.zip) zip -qrX "$archive" "$name" ;;
+    \\  *) tar -czf "$archive" "$name" ;;
+    \\esac
 ;
 
 /// `sh -c sums_script sh <output> <file>...`: `sha256sum`'s format, by
