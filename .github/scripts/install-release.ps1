@@ -21,8 +21,11 @@ try {
     Check ($v -eq "git-agents version $Version") "version after update: $v"
 
     $step = 'update-git-agents -Uninstall'
-    & "$prefix\bin\update-git-agents.cmd" -Uninstall
-    Check ($LASTEXITCODE -eq 0) "update-git-agents -Uninstall exited $LASTEXITCODE"
+    # Its output goes into the annotation if it fails.
+    # (merged in cmd: PowerShell 5.1 would stop on stderr.)
+    $out = cmd /s /c "`"$prefix\bin\update-git-agents.cmd`" -Uninstall 2>&1" | Out-String
+    Write-Host $out
+    Check ($LASTEXITCODE -eq 0) "update-git-agents -Uninstall exited $LASTEXITCODE: $out"
     if (Test-Path $prefix) {
         $left = (Get-ChildItem -Recurse -Force $prefix | ForEach-Object { $_.FullName }) -join ', '
         throw "left after uninstall: $left"
