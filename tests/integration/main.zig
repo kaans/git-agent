@@ -418,14 +418,15 @@ test "mcp server lists, checks and sets status" {
         \\{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_status","arguments":{"agent":"mcpbot","state":"working","files":["docs"],"plan":"P7","msg":"writing docs"}}}
         \\{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_agents","arguments":{"active_only":true}}}
         \\{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"set_status","arguments":{"state":"busy"}}}
+        \\{"jsonrpc":"2.0","id":6,"method":"tools/list"}
         \\
     ;
     const r = try f.agentsInput("a", &.{"mcp"}, requests);
     try t.expectEqual(@as(u8, 0), r.code);
 
     var lines = std.mem.tokenizeScalar(u8, r.stdout, '\n');
-    var texts: [5][]const u8 = undefined;
-    var errors: [5]bool = undefined;
+    var texts: [6][]const u8 = undefined;
+    var errors: [6]bool = undefined;
     var n: usize = 0;
     while (lines.next()) |line| : (n += 1) {
         const msg = try std.json.parseFromSliceLeaky(std.json.Value, f.arena_state.allocator(), line, .{});
@@ -435,10 +436,15 @@ test "mcp server lists, checks and sets status" {
             try t.expectEqualStrings("git-agents", res.get("serverInfo").?.object.get("name").?.string);
             continue;
         }
+        if (n == 5) {
+            // Each message is one line: the tools list too.
+            try t.expectEqual(@as(usize, 3), res.get("tools").?.array.items.len);
+            continue;
+        }
         texts[n] = res.get("content").?.array.items[0].object.get("text").?.string;
         errors[n] = res.get("isError").?.bool;
     }
-    try t.expectEqual(@as(usize, 5), n);
+    try t.expectEqual(@as(usize, 6), n);
     try expectContains(texts[1], "conflict: lib/z.zig overlaps lib of agent bob");
     try expectNotContains(texts[1], "docs");
     try expectContains(texts[2], "mcpbot: working (pushed to origin)");

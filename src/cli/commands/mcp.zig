@@ -299,7 +299,11 @@ const instructions =
 ;
 
 /// The tools/list result.
-const tools_json =
+/// The tools/list result, on one line: stdio messages are separated by
+/// newlines, so none may contain one.
+const tools_json = oneLine(tools_json_source);
+
+const tools_json_source =
     \\{"tools":[
     \\{"name":"list_agents","description":"Show the latest status of every agent in the repository: state, age, plan, claimed files and message. Fetches refs/agents/* from the remote first.","inputSchema":{"type":"object","properties":{"active_only":{"type":"boolean","description":"Only agents that are working or blocked and not stale. Default false."},"fetch":{"type":"boolean","description":"Fetch from the remote first. Default true."}}}},
     \\{"name":"check_files","description":"Check whether another active agent works on any of the given files or directories (a directory overlaps everything below it). The text starts with 'ok:' or lists each 'conflict:'.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"description":"Paths relative to the repository root, or absolute paths inside it."},"agent":{"type":"string","description":"Your own agent id; its claims are never a conflict."},"fetch":{"type":"boolean","description":"Fetch from the remote first. Default true."}},"required":["files"]}},
@@ -327,6 +331,9 @@ test "initialize, tools/list, notifications and errors" {
     const tools = (try std.json.parseFromSliceLeaky(std.json.Value, arena, list, .{})).object.get("result").?.object.get("tools").?.array;
     try t.expectEqual(@as(usize, 3), tools.items.len);
     for (tools.items) |tool| _ = std.meta.stringToEnum(Server.Tool, tool.object.get("name").?.string).?;
+    // One message per line.
+    try t.expect(std.mem.indexOfScalar(u8, list, '\n') == null);
+    try t.expect(std.mem.indexOfScalar(u8, init, '\n') == null);
 
     try t.expectEqualStrings(
         \\{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}
@@ -337,4 +344,20 @@ test "initialize, tools/list, notifications and errors" {
     try t.expectEqualStrings(
         \\{"jsonrpc":"2.0","id":8,"error":{"code":-32602,"message":"unknown tool: rm"}}
     , (try server.handle(arena, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"rm\"}}")).?);
+}
+
+/// `s` without its newlines (they sit between JSON tokens).
+fn oneLine(comptime s: []const u8) []const u8 {
+    comptime {
+        @setEvalBranchQuota(10 * s.len);
+        var buf: [s.len]u8 = undefined;
+        var n: usize = 0;
+        for (s) |c| {
+            if (c == '\n') continue;
+            buf[n] = c;
+            n += 1;
+        }
+        const final = buf[0..n].*;
+        return &final;
+    }
 }
