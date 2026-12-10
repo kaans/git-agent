@@ -64,3 +64,80 @@ jobs:
           sh install.sh --from zig-out/release --version "$version" --prefix "$RUNNER_TEMP/prefix"
           test "$("$RUNNER_TEMP/prefix/bin/git-agents" version)" = "git-agents version $version"
           sh install.sh --uninstall --prefix "$RUNNER_TEMP/prefix"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: zig-out/release/
+          retention-days: 3
+
+  # install.ps1 on the archives just built, in Windows PowerShell 5.1 (what
+  # every Windows has) and in PowerShell 7.
+  install-windows:
+    needs: package
+    name: install.ps1 (${{ matrix.shell }})
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - name: Install, update, refuse a bad archive, uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($ok, $what) { if (-not $ok) { throw "failed: $what" } }
+          function UserPath {
+            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+            try { @{ Value = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); Kind = $key.GetValueKind('Path') } }
+            finally { $key.Close() }
+          }
+
+          $version = (Select-String -Path build.zig.zon -Pattern '^\s*\.version = "(.*)",$').Matches[0].Groups[1].Value
+          $prefix = Join-Path $env:RUNNER_TEMP 'git-agents'
+          $bin = Join-Path $prefix 'bin'
+
+          # A user Path with an entry that must stay unexpanded.
+          $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+          $key.SetValue('Path', '%USERPROFILE%\sentinel', 'ExpandString'); $key.Close()
+
+          .\install.ps1 -From release -Version $version -Prefix $prefix
+          Check ((& "$bin\git-agents.exe" version) -eq "git-agents version $version") 'version'
+          Check (Test-Path "$bin\update-git-agents.cmd") 'updater'
+          Check (Test-Path "$prefix\README.md") 'docs'
+          $p = UserPath
+          Check ($p.Value -eq "%USERPROFILE%\sentinel;$bin") "user Path: $($p.Value)"
+          Check ($p.Kind -eq 'ExpandString') "user Path kind: $($p.Kind)"
+          # In this session too: git finds git-agents.exe as `git agents`.
+          Check ((git agents version) -eq "git-agents version $version") 'git agents'
+
+          # Again over it, as an update does, through a scriptblock as the
+          # README's one-liner runs it: Path not added twice.
+          & ([scriptblock]::Create((Get-Content -Raw install.ps1))) -From release -Version $version -Prefix $prefix
+          Check ((UserPath).Value -eq "%USERPROFILE%\sentinel;$bin") 'Path once'
+
+          # A damaged archive is refused and changes nothing.
+          Copy-Item -Recurse release bad
+          Add-Content -Path "bad\git-agents-$version-x86_64-windows.zip" -Value 'x'
+          $refused = $false
+          try { .\install.ps1 -From bad -Version $version -Prefix "$prefix-bad" } catch { $refused = $_.Exception.Message -like '*does not match SHA256SUMS*' }
+          Check $refused 'checksum'
+          Check (-not (Test-Path "$prefix-bad\bin\git-agents.exe")) 'nothing installed'
+
+          # Uninstalling removes all of it and nothing else.
+          New-Item -ItemType File "$prefix\other.txt" | Out-Null
+          .\install.ps1 -Uninstall -Prefix $prefix
+          $left = (Get-ChildItem -Recurse -File $prefix | ForEach-Object { $_.Name }) -join ' '
+          Check ($left -eq 'other.txt') "left: $left"
+          $p = UserPath
+          Check ($p.Value -eq '%USERPROFILE%\sentinel') "user Path after: $($p.Value)"
+          Check ($p.Kind -eq 'ExpandString') "user Path kind after: $($p.Kind)"

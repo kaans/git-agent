@@ -20,5 +20,6 @@
         "README.md",
         "THIRD_PARTY_LICENSES",
         "install.sh",
+        "install.ps1",
     },
 }

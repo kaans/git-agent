@@ -3,7 +3,8 @@
 # (x86_64), and only then has `zig build release` cross-compile the archives
 # for every target (Linux, macOS and Windows, x86_64 and aarch64) and
 # publishes the GitHub release with them and SHA256SUMS. install.sh installs
-# the Linux and macOS archives from there; Windows has a zip.
+# the Linux and macOS archives from there, install.ps1 the Windows zips;
+# install.ps1 is tried on what was published.
 #
 # The aarch64 Linux and Windows builds are cross-compiled but not tested
 # natively: their hosted runners are not available to every repository, and
@@ -132,3 +133,32 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "v$VERSION" --generate-notes "$@"
           fi
+
+  # install.ps1 as Windows users run it, on what was published: the download
+  # (through the GitHub CLI while the repository is private), the Path, the
+  # updater from master, and uninstalling through it.
+  install-windows:
+    needs: [check, release]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install, update and uninstall
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($ok, $what) { if (-not $ok) { throw "failed: $what" } }
+          $prefix = Join-Path $env:RUNNER_TEMP 'git-agents'
+          .\install.ps1 -Version $env:VERSION -Prefix $prefix
+          Check ((git agents version) -eq "git-agents version $env:VERSION") 'git agents'
+          & "$prefix\bin\update-git-agents.cmd" -Version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'update-git-agents failed' }
+          Check ((& "$prefix\bin\git-agents.exe" version) -eq "git-agents version $env:VERSION") 'after update'
+          & "$prefix\bin\update-git-agents.cmd" -Uninstall
+          if ($LASTEXITCODE -ne 0) { throw 'update-git-agents -Uninstall failed' }
+          Check (-not (Test-Path $prefix)) 'uninstalled'

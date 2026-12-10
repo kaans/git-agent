@@ -15,7 +15,7 @@ curl -fsSL https://raw.githubusercontent.com/kaans/git-agent/master/install.sh |
 ```
 
 `install.sh` downloads the latest [release](https://github.com/kaans/git-agent/releases)
-for your machine (Linux and macOS, x86_64 and aarch64), checks it against the
+for your machine (Linux and macOS, x86_64 and aarch64; Windows: [below](#windows)), checks it against the
 release's `SHA256SUMS` and unpacks it into `~/.local`. With `~/.local/bin` on
 `PATH`, `git agents` then works in every repository.
 
@@ -44,23 +44,39 @@ tar -xzf git-agents-0.1.0-x86_64-linux.tar.gz --strip-components=1 -C ~/.local
 
 ### Windows
 
-Releases have a zip for Windows (x86_64 and aarch64) with `bin\git-agents.exe`,
-which needs nothing but Windows and [Git for Windows](https://git-scm.com/download/win).
-`install.sh` doesn't handle it; in PowerShell:
+In PowerShell (Windows PowerShell 5.1 or PowerShell 7):
 
 ```powershell
-gh release download v0.1.0 --repo kaans/git-agent --pattern '*-x86_64-windows.zip' --pattern SHA256SUMS
-(Get-FileHash git-agents-0.1.0-x86_64-windows.zip -Algorithm SHA256).Hash   # compare with SHA256SUMS
-Expand-Archive git-agents-0.1.0-x86_64-windows.zip "$env:LOCALAPPDATA\Programs"
-$bin = "$env:LOCALAPPDATA\Programs\git-agents-0.1.0-x86_64-windows\bin"
-[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$bin", 'User')
+irm https://raw.githubusercontent.com/kaans/git-agent/master/install.ps1 | iex
 ```
 
-In a new terminal, `git agents` then works in every repository. `--files`
-takes `src\lib` as well as `src/lib`. The TUI runs in Windows Terminal and
-the console; `watch` redraws there too. To update, unpack the new zip and
-point `Path` at its `bin`; to uninstall, delete the folder and its `Path`
-entry.
+`install.ps1` downloads the latest release's zip for your machine (x86_64 or
+ARM64), checks it against `SHA256SUMS`, unpacks it into
+`%LOCALAPPDATA%\Programs\git-agents` and adds its `bin` to your user `Path`.
+In a new terminal, `git agents` then works in every repository. It needs
+nothing but Windows and [Git for Windows](https://git-scm.com/download/win).
+
+- Options: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kaans/git-agent/master/install.ps1))) -Version 0.1.0 -Prefix C:\Tools\git-agents`.
+  `-NoPath` leaves `Path` alone, `-NoVerify` skips the checksum check, for
+  that run only.
+- `update-git-agents`, installed next to `git-agents.exe`, updates with the
+  same prefix; it takes `-Version` and `-NoVerify`.
+- `update-git-agents -Uninstall` (or `install.ps1 -Uninstall`) removes
+  everything it installed, and nothing else, and takes `bin` out of `Path`.
+  The agent refs in your repositories stay.
+- While the repository is private, the plain download is refused. With the
+  GitHub CLI signed in, `install.ps1` and `update-git-agents` use it instead;
+  get the script itself with
+  `gh api repos/kaans/git-agent/contents/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | iex`.
+- From a checkout: `powershell -ExecutionPolicy Bypass -File install.ps1`
+  (Windows' default policy doesn't run script files), or with archives built
+  here, `-From zig-out\release -Version 0.1.0`.
+
+By hand: unpack `git-agents-<version>-<arch>-windows.zip` anywhere and add its
+`bin` to `Path`.
+
+`--files` takes `src\lib` as well as `src/lib`. The TUI runs in Windows
+Terminal and the console; `watch` redraws there too.
 
 ### From source
 
@@ -274,7 +290,8 @@ git push origin 'refs/issues/*'    # publish issues
 
 ```
 build.zig                 build script (exe, run, test, test-integration, release)
-install.sh                installer for release archives (also update and uninstall)
+install.sh                installer for Linux and macOS (also update and uninstall)
+install.ps1               installer for Windows (also update and uninstall)
 .github/                  CI and release workflows
 src/main.zig              process entry point
 src/root.zig              library root (used by the exe and the tests)
