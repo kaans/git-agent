@@ -14,6 +14,8 @@ pub const commands = struct {
     pub const list = @import("commands/list.zig");
     pub const check = @import("commands/check.zig");
     pub const watch = @import("commands/watch.zig");
+    pub const hook = @import("commands/hook.zig");
+    pub const mcp = @import("commands/mcp.zig");
 };
 
 /// Environment variable that provides the default for --agent.
@@ -53,6 +55,12 @@ pub const usage =
     \\      Live monitor; fetches refs/agents/* with backoff.
     \\  tui    [--interval <seconds>] [--all]
     \\      Interactive terminal UI: agents, claimed files and conflicts.
+    \\  hook   <session-start|pre-tool-use|session-end> [--on-conflict <deny|ask>]
+    \\         [--fetch-interval <seconds>] [--no-push]
+    \\      Claude Code hook (event JSON on stdin): blocks edits of files that
+    \\      other agents claim and claims edited files for this agent.
+    \\  mcp    [--repo <dir>]
+    \\      MCP server on stdio with the tools list_agents, check_files, set_status.
     \\  version
     \\      Print the version.
     \\
@@ -101,6 +109,11 @@ pub fn run(env: Env, argv: []const []const u8) u8 {
         .list => |o| commands.list.run(&ctx, o),
         .check => |o| commands.check.run(&ctx, o),
         .watch => |o| commands.watch.run(&ctx, o),
+        .hook => |o| commands.hook.run(&ctx, env.environ_map, o),
+        .mcp => |o| blk: {
+            var server: commands.mcp.Server = .{ .io = env.io, .environ_map = env.environ_map, .opts = o, .version = version };
+            break :blk server.serve(env.gpa);
+        },
         .tui => |o| if (env.tui) |tui| tui(env, o) else blk: {
             std.debug.print("git-agents: this build has no terminal UI (built with -Dtui=false)\n", .{});
             break :blk @as(anyerror!u8, exit_usage);

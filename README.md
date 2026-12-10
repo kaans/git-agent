@@ -24,14 +24,17 @@ and `git agents check` tells another agent about an overlap before it edits.
   that accepts custom refs. Tested with GitHub; other forges (GitLab, Gitea)
   are not verified yet. The refs are visible to everyone who can read the
   repository.
-- **Agents call it themselves.** There is no MCP server or hook yet; a rule in
-  the agents' instructions does it, see below.
+- **Agents take part through Claude Code hooks, an MCP server or the CLI.**
+  The [Claude Code plugin](#claude-code) blocks conflicting edits and claims
+  edited files by itself; other agents call the CLI by a rule in their
+  instructions, see below. Edits made through shell commands (`sed`, scripts)
+  pass the hooks unchecked.
 - **Agents that are gone** stay listed as stale until their ref is deleted
   (see [How it is stored](#how-it-is-stored)).
 
 ### Telling agents to use it
 
-A rule like this in `CLAUDE.md`, `AGENTS.md` or your agents' instructions,
+With Claude Code, install the [plugin](#claude-code). For other agents, a rule like this in `CLAUDE.md`, `AGENTS.md` or your agents' instructions,
 with each agent's id in `$GIT_AGENTS_ID`:
 
 ```markdown
@@ -147,6 +150,8 @@ git agents list   [--active-only] [--fetch]
 git agents check  --files <p1,p2> [--agent <id>] [--fetch]
 git agents watch  [--interval <seconds>] [--all] [--count <n>]
 git agents tui    [--interval <seconds>] [--all]
+git agents hook   <session-start|pre-tool-use|session-end> [--on-conflict <deny|ask>] [--fetch-interval <seconds>] [--no-push]
+git agents mcp    [--repo <dir>]
 ```
 
 Options shared by the commands:
@@ -250,6 +255,55 @@ It shows the same data as `list` and `check`, live:
 The TUI is optional: `zig build -Dtui=false` builds without it and without
 fetching libvaxis.
 
+## Claude Code
+
+The repository is also a Claude Code plugin marketplace. The plugin wires
+`git agents hook` into a session and registers `git agents mcp` as an MCP
+server. It calls the `git-agents` binary, so [install](#install) that first.
+
+```sh
+claude plugin marketplace add kaans/git-agent
+claude plugin install git-agents@git-agents
+```
+
+What a session then does by itself:
+
+| When | What happens |
+|------|--------------|
+| Session start | Fetches `refs/agents/*` and tells Claude its agent id and what the other active agents work on. The id is `$GIT_AGENTS_ID` if set, else `claude-` plus the first 8 characters of the session id; it is exported to the session's shell commands. |
+| Before `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | Fetches (at most every 30 s). If another active agent claims the file, the edit is denied and Claude sees who holds it and why. Otherwise the file is added to the agent's claims, which are pushed. |
+| Session end | Sets the agent idle and pushes, so its files are free again. |
+
+The MCP server gives Claude three tools: `list_agents`, `check_files` and
+`set_status` (to claim a whole task's paths up front, with plan and message).
+The plugin's skill tells Claude when to use them.
+
+Without the plugin, the same hooks go into `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "git-agents hook session-start" }] }],
+    "PreToolUse": [{ "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+                     "hooks": [{ "type": "command", "command": "git-agents hook pre-tool-use" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "git-agents hook session-end", "timeout": 15 }] }]
+  }
+}
+```
+
+and the MCP server is added with `claude mcp add git-agents -- git-agents mcp`.
+
+Hook options: `--on-conflict ask` asks the user instead of denying the edit;
+`--fetch-interval <seconds>` changes the 30 s fetch throttle; `--no-push`
+keeps claims local (agents on one machine); `--agent`, `--remote` and
+`--stale-after` as for the other commands. A hook never fails a session: if
+git or the remote fails, it warns on stderr and lets the tool run.
+
+The MCP server works in `--repo`, else `$CLAUDE_PROJECT_DIR`, else its
+working directory. `set_status` needs the agent id as the `agent` argument
+(or `--agent`/`$GIT_AGENTS_ID` for the server); paths may be relative to the
+repository or absolute inside it.
+
 ## How it is stored
 
 - Every agent writes only to its own ref, `refs/agents/<agent-id>`, so pushes
@@ -336,7 +390,7 @@ src/root.zig              library root (used by the exe and the tests)
 src/cli/args.zig          argument parser
 src/cli/cli.zig           subcommand dispatch, usage text, exit codes
 src/cli/common.zig        execution context, status loading, table rendering
-src/cli/commands/         status, list, check, watch
+src/cli/commands/         status, list, check, watch, hook (Claude Code hooks), mcp (MCP server)
 src/git/plumbing.zig      wrapper for git plumbing (hash-object, mktree, commit-tree, update-ref, for-each-ref, cat-file, fetch, push)
 src/git/refs.zig          refs/agents/* naming, agent id validation, refspecs
 src/protocol/status.zig   wire-format independent data model, staleness, path overlap
@@ -347,6 +401,8 @@ src/tui/main.zig          `tui`: terminal setup, event loop, fetch worker
 src/tui/State.zig         what the TUI shows and what input does to it (no terminal needed)
 src/tui/view.zig          draws the state with libvaxis, records what is clickable
 tests/integration/        tests against a local bare repository
+.claude-plugin/           Claude Code plugin marketplace
+plugins/git-agents/       the Claude Code plugin: hooks, MCP server, skill
 ```
 
 ## License

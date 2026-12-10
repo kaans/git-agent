@@ -28,6 +28,52 @@ pub const Context = struct {
     }
 };
 
+/// One of `paths` overlaps a path claimed by another active agent.
+pub const Conflict = struct {
+    path: []const u8,
+    theirs: []const u8,
+    status: AgentStatus,
+};
+
+/// Every overlap between `paths` and the claims of active agents other than
+/// `own_agent`, in agent order.
+pub fn findConflicts(
+    arena: std.mem.Allocator,
+    statuses: []const AgentStatus,
+    own_agent: ?[]const u8,
+    paths: []const []const u8,
+    now: i64,
+    stale_after_s: i64,
+) ![]Conflict {
+    var list: std.ArrayList(Conflict) = .empty;
+    for (statuses) |s| {
+        if (own_agent) |own| if (std.mem.eql(u8, own, s.agent_id)) continue;
+        if (!s.isActive(now, stale_after_s)) continue;
+        for (s.files) |theirs| {
+            for (paths) |mine| {
+                if (!status_mod.pathsOverlap(mine, theirs)) continue;
+                try list.append(arena, .{ .path = mine, .theirs = theirs, .status = s });
+            }
+        }
+    }
+    return list.items;
+}
+
+/// "src/a.zig overlaps src of agent bob (working, 5m ago, plan P1, "msg")".
+pub fn writeConflict(arena: std.mem.Allocator, out: *Io.Writer, c: Conflict, now: i64) !void {
+    const s = c.status;
+    try out.print("{s} overlaps {s} of agent {s} ({t}, {s} ago", .{
+        try sanitize(arena, c.path),
+        try sanitize(arena, c.theirs),
+        s.agent_id,
+        s.state,
+        try fmtAge(arena, s.ageSeconds(now)),
+    });
+    if (s.plan_id) |p| try out.print(", plan {s}", .{try sanitize(arena, p)});
+    if (s.msg) |m| try out.print(", \"{s}\"", .{try sanitize(arena, m)});
+    try out.writeAll(")");
+}
+
 pub const TableOptions = struct {
     now: i64,
     stale_after_s: i64,

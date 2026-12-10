@@ -141,3 +141,25 @@ jobs:
           $p = UserPath
           Check ($p.Value -eq '%USERPROFILE%\sentinel') "user Path after: $($p.Value)"
           Check ($p.Kind -eq 'ExpandString') "user Path kind after: $($p.Kind)"
+
+  # The download path of install.ps1 and the updater, against the latest
+  # published release.
+  install-windows-release:
+    name: install.ps1 from the latest release (${{ matrix.shell }})
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install, update and uninstall
+        shell: ${{ matrix.shell }}
+        run: |
+          $tag = gh release view --repo kaans/git-agent --json tagName --jq .tagName
+          .\.github\scripts\install-release.ps1 -Version $tag.TrimStart('v')

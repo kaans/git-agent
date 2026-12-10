@@ -1,0 +1,34 @@
+# Installs a published release with install.ps1, updates it with
+# update-git-agents and uninstalls it through that, as a user would.
+# Failures become GitHub annotations, which are readable without the log.
+param([Parameter(Mandatory)][string]$Version)
+$ErrorActionPreference = 'Stop'
+$step = 'start'
+try {
+    function Check($ok, $what) { if (-not $ok) { throw "failed: $what" } }
+    $prefix = Join-Path $env:RUNNER_TEMP 'git-agents-release'
+
+    $step = 'install.ps1'
+    & (Join-Path $PSScriptRoot '..\..\install.ps1') -Version $Version -Prefix $prefix
+    $step = 'git agents version'
+    $v = git agents version
+    Check ($v -eq "git-agents version $Version") "git agents version: $v"
+
+    $step = 'update-git-agents'
+    & "$prefix\bin\update-git-agents.cmd" -Version $Version
+    Check ($LASTEXITCODE -eq 0) "update-git-agents exited $LASTEXITCODE"
+    $v = & "$prefix\bin\git-agents.exe" version
+    Check ($v -eq "git-agents version $Version") "version after update: $v"
+
+    $step = 'update-git-agents -Uninstall'
+    & "$prefix\bin\update-git-agents.cmd" -Uninstall
+    Check ($LASTEXITCODE -eq 0) "update-git-agents -Uninstall exited $LASTEXITCODE"
+    if (Test-Path $prefix) {
+        $left = (Get-ChildItem -Recurse -Force $prefix | ForEach-Object { $_.FullName }) -join ', '
+        throw "left after uninstall: $left"
+    }
+} catch {
+    $msg = "$step`: $($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" -replace "`r?`n", ' '
+    Write-Output "::error title=install-release::$msg"
+    throw
+}

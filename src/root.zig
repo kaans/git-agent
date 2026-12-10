@@ -24,6 +24,8 @@ test {
     _ = @import("cli/commands/list.zig");
     _ = @import("cli/commands/check.zig");
     _ = @import("cli/commands/watch.zig");
+    _ = @import("cli/commands/hook.zig");
+    _ = @import("cli/commands/mcp.zig");
     _ = @import("git/plumbing.zig");
     _ = @import("git/refs.zig");
     _ = @import("protocol/status.zig");

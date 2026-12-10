@@ -1,0 +1,11 @@
+{
+  "name": "git-agents",
+  "owner": { "name": "kaans" },
+  "plugins": [
+    {
+      "name": "git-agents",
+      "source": "./plugins/git-agents",
+      "description": "Coordinate parallel AI agents in a git repository: hooks block edits of files another agent claims and claim edited files; an MCP server lists, checks and sets agent status."
+    }
+  ]
+}

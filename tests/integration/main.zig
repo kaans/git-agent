@@ -108,6 +108,68 @@ const Fixture = struct {
         return f.run(dir, try std.mem.concat(f.arena_state.allocator(), []const u8, &.{ &.{f.bin}, args }));
     }
 
+    /// Runs `git-agents <args>` in clone `dir` with `input` on stdin.
+    fn agentsInput(f: *Fixture, dir: []const u8, args: []const []const u8, input: []const u8) !Result {
+        const arena = f.arena_state.allocator();
+        var child = try std.process.spawn(io, .{
+            .argv = try std.mem.concat(arena, []const u8, &.{ &.{f.bin}, args }),
+            .cwd = .{ .path = f.path(dir) },
+            .environ_map = &f.env,
+            .stdin = .pipe,
+            .stdout = .pipe,
+            .stderr = .pipe,
+        });
+        defer child.kill(io);
+        try child.stdin.?.writeStreamingAll(io, input);
+        child.stdin.?.close(io);
+        child.stdin = null;
+
+        var mr_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
+        var mr: std.Io.File.MultiReader = undefined;
+        mr.init(arena, io, mr_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+        defer mr.deinit();
+        while (mr.fill(64, .none)) |_| {} else |err| switch (err) {
+            error.EndOfStream => {},
+            else => |e| return e,
+        }
+        try mr.checkAnyError();
+        const term = try child.wait(io);
+        return .{
+            .code = switch (term) {
+                .exited => |c| c,
+                else => 255,
+            },
+            .stdout = try mr.toOwnedSlice(0),
+            .stderr = try mr.toOwnedSlice(1),
+        };
+    }
+
+    /// The JSON Claude Code sends to a hook.
+    fn hookInput(f: *Fixture, session: []const u8, dir: []const u8, tool: ?[]const u8, file: ?[]const u8) ![]const u8 {
+        var aw: std.Io.Writer.Allocating = .init(f.arena_state.allocator());
+        var s: std.json.Stringify = .{ .writer = &aw.writer };
+        try s.beginObject();
+        try s.objectField("session_id");
+        try s.write(session);
+        try s.objectField("cwd");
+        try s.write(f.path(dir));
+        if (tool) |name| {
+            try s.objectField("hook_event_name");
+            try s.write("PreToolUse");
+            try s.objectField("tool_name");
+            try s.write(name);
+            try s.objectField("tool_input");
+            try s.beginObject();
+            try s.objectField("file_path");
+            try s.write(file.?);
+            try s.objectField("content");
+            try s.write("x");
+            try s.endObject();
+        }
+        try s.endObject();
+        return aw.written();
+    }
+
     fn spawnAgents(f: *Fixture, dir: []const u8, args: []const []const u8) !std.process.Child {
         return std.process.spawn(io, .{
             .argv = try std.mem.concat(f.arena_state.allocator(), []const u8, &.{ &.{f.bin}, args }),
@@ -266,4 +328,110 @@ test "usage errors and empty repositories" {
     try f.env.put("GIT_AGENTS_ID", "envbot");
     try t.expectEqual(@as(u8, 0), (try f.agents("a", &.{ "status", "--state", "working" })).code);
     try expectContains((try f.agents("a", &.{"list"})).stdout, "envbot  working");
+}
+
+test "claude code hooks claim edited files and block conflicting edits" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const env_file = f.path("claude-env");
+    try f.env.put("CLAUDE_ENV_FILE", env_file);
+
+    // Session start: the agent id comes from the session id and is exported.
+    const start = try f.agentsInput("a", &.{ "hook", "session-start" }, try f.hookInput("AAAA1111-2222", "a", null, null));
+    try t.expectEqual(@as(u8, 0), start.code);
+    try expectContains(start.stdout, "\"hookEventName\":\"SessionStart\"");
+    try expectContains(start.stdout, "You are agent \\\"claude-aaaa1111\\\"");
+    try expectContains(start.stdout, "No other agent is active");
+    const exported = try std.Io.Dir.cwd().readFileAlloc(io, env_file, f.arena_state.allocator(), .limited(4096));
+    try t.expectEqualStrings("export GIT_AGENTS_ID=claude-aaaa1111\n", exported);
+    _ = f.env.swapRemove("CLAUDE_ENV_FILE");
+
+    // Agent a writes src/x.zig: allowed (no output), claimed and pushed.
+    const write_a = try f.agentsInput("a", &.{ "hook", "pre-tool-use" }, try f.hookInput("AAAA1111-2222", "a", "Write", f.path("a/src/x.zig")));
+    try t.expectEqual(@as(u8, 0), write_a.code);
+    try t.expectEqualStrings("", write_a.stdout);
+    const list_b = (try f.agents("b", &.{ "list", "--fetch" })).stdout;
+    try expectContains(list_b, "claude-aaaa1111  working");
+    try expectContains(list_b, "  src/x.zig");
+
+    // Agent b sees the claim at its session start and may not edit the file.
+    const start_b = try f.agentsInput("b", &.{ "hook", "session-start" }, try f.hookInput("bbbb2222", "b", null, null));
+    try expectContains(start_b.stdout, "- claude-aaaa1111: working");
+    const edit_b = try f.agentsInput("b", &.{ "hook", "pre-tool-use" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
+    try t.expectEqual(@as(u8, 0), edit_b.code);
+    try expectContains(edit_b.stdout, "\"permissionDecision\":\"deny\"");
+    try expectContains(edit_b.stdout, "src/x.zig overlaps src/x.zig of agent claude-aaaa1111");
+    const ask_b = try f.agentsInput("b", &.{ "hook", "pre-tool-use", "--on-conflict", "ask" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
+    try expectContains(ask_b.stdout, "\"permissionDecision\":\"ask\"");
+
+    // Other files, other tools and files outside the repository pass.
+    try t.expectEqualStrings("", (try f.agentsInput("b", &.{ "hook", "pre-tool-use" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/docs/y.md")))).stdout);
+    try t.expectEqualStrings("", (try f.agentsInput("b", &.{ "hook", "pre-tool-use" }, try f.hookInput("bbbb2222", "b", "Read", f.path("b/src/x.zig")))).stdout);
+    try t.expectEqualStrings("", (try f.agentsInput("b", &.{ "hook", "pre-tool-use" }, try f.hookInput("bbbb2222", "b", "Write", f.path("elsewhere/z")))).stdout);
+    const list_a = (try f.agents("a", &.{ "list", "--fetch" })).stdout;
+    try expectContains(list_a, "claude-bbbb2222  working");
+    try expectContains(list_a, "  docs/y.md");
+
+    // A second file adds to the claims of agent a.
+    _ = try f.agentsInput("a", &.{ "hook", "pre-tool-use" }, try f.hookInput("AAAA1111-2222", "a", "Edit", f.path("a/README.md")));
+    try expectContains((try f.agents("b", &.{ "list", "--fetch" })).stdout, "src/x.zig,README.md");
+
+    // Session end: a is idle, so b may edit the file now.
+    try t.expectEqual(@as(u8, 0), (try f.agentsInput("a", &.{ "hook", "session-end" }, try f.hookInput("AAAA1111-2222", "a", null, null))).code);
+    const after = try f.agentsInput("b", &.{ "hook", "pre-tool-use", "--fetch-interval", "0" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
+    try t.expectEqualStrings("", after.stdout);
+    try expectContains((try f.agents("a", &.{ "list", "--fetch" })).stdout, "claude-aaaa1111  idle");
+
+    // Garbage input and a directory outside any repository are no errors.
+    try t.expectEqual(@as(u8, 0), (try f.agentsInput("a", &.{ "hook", "pre-tool-use" }, "not json")).code);
+    try t.expectEqual(@as(u8, 0), (try f.agentsInput("", &.{ "hook", "session-start" }, "{\"session_id\":\"x\"}")).code);
+}
+
+test "mcp server lists, checks and sets status" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+
+    try t.expectEqual(@as(u8, 0), (try f.agents("b", &.{ "status", "--agent", "bob", "--state", "working", "--files", "lib", "--push" })).code);
+
+    const requests =
+        \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
+        \\{"jsonrpc":"2.0","method":"notifications/initialized"}
+        \\{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_files","arguments":{"files":["lib/z.zig","docs"],"agent":"mcpbot"}}}
+        \\{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_status","arguments":{"agent":"mcpbot","state":"working","files":["docs"],"plan":"P7","msg":"writing docs"}}}
+        \\{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_agents","arguments":{"active_only":true}}}
+        \\{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"set_status","arguments":{"state":"busy"}}}
+        \\
+    ;
+    const r = try f.agentsInput("a", &.{"mcp"}, requests);
+    try t.expectEqual(@as(u8, 0), r.code);
+
+    var lines = std.mem.tokenizeScalar(u8, r.stdout, '\n');
+    var texts: [5][]const u8 = undefined;
+    var errors: [5]bool = undefined;
+    var n: usize = 0;
+    while (lines.next()) |line| : (n += 1) {
+        const msg = try std.json.parseFromSliceLeaky(std.json.Value, f.arena_state.allocator(), line, .{});
+        const res = msg.object.get("result").?.object;
+        try t.expectEqual(@as(i64, @intCast(n + 1)), msg.object.get("id").?.integer);
+        if (n == 0) {
+            try t.expectEqualStrings("git-agents", res.get("serverInfo").?.object.get("name").?.string);
+            continue;
+        }
+        texts[n] = res.get("content").?.array.items[0].object.get("text").?.string;
+        errors[n] = res.get("isError").?.bool;
+    }
+    try t.expectEqual(@as(usize, 5), n);
+    try expectContains(texts[1], "conflict: lib/z.zig overlaps lib of agent bob");
+    try expectNotContains(texts[1], "docs");
+    try expectContains(texts[2], "mcpbot: working (pushed to origin)");
+    try expectContains(texts[3], "mcpbot  working");
+    try expectContains(texts[3], "P7    docs   writing docs");
+    try expectContains(texts[3], "bob");
+    try t.expect(!errors[1] and !errors[2] and !errors[3]);
+    try t.expect(errors[4]);
+    try expectContains(texts[4], "agent is required");
+
+    try expectContains((try f.agents("b", &.{ "list", "--fetch" })).stdout, "mcpbot");
 }

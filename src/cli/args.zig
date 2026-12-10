@@ -14,8 +14,37 @@ pub const Command = union(enum) {
     check: CheckArgs,
     watch: WatchArgs,
     tui: TuiArgs,
+    hook: HookArgs,
+    mcp: McpArgs,
     version,
     help,
+};
+
+pub const HookEvent = enum { @"session-start", @"pre-tool-use", @"session-end" };
+
+pub const OnConflict = enum { deny, ask };
+
+/// `git agents hook <event>`: a Claude Code hook; reads the event JSON from stdin.
+pub const HookArgs = struct {
+    event: HookEvent,
+    /// Default: $GIT_AGENTS_ID, else derived from the session id.
+    agent: ?[]const u8 = null,
+    remote: []const u8 = default_remote,
+    stale_after_s: i64 = status_mod.default_stale_after_s,
+    on_conflict: OnConflict = .deny,
+    /// Fetch refs/agents/* at most this often before an edit.
+    fetch_interval_s: u32 = 30,
+    /// Write claims locally only.
+    no_push: bool = false,
+};
+
+/// `git agents mcp`: a Model Context Protocol server on stdin/stdout.
+pub const McpArgs = struct {
+    /// Repository to work in; default: $CLAUDE_PROJECT_DIR, else the cwd.
+    repo: ?[]const u8 = null,
+    agent: ?[]const u8 = null,
+    remote: []const u8 = default_remote,
+    stale_after_s: i64 = status_mod.default_stale_after_s,
 };
 
 pub const StatusArgs = struct {
@@ -224,6 +253,54 @@ pub fn parse(
         return .{ .tui = u };
     }
 
+    if (std.mem.eql(u8, cmd, "hook")) {
+        if (p.argv.len == 0) return p.fail(error.MissingRequired, "hook requires an event: session-start, pre-tool-use or session-end", .{});
+        const event = std.meta.stringToEnum(HookEvent, p.argv[0]) orelse
+            return p.fail(error.InvalidValue, "unknown hook event '{s}' (expected session-start, pre-tool-use or session-end)", .{p.argv[0]});
+        p.i = 1;
+        var h: HookArgs = .{ .event = event };
+        while (try p.next()) |opt| {
+            if (p.is(opt, "--agent")) {
+                agent = try p.value();
+            } else if (p.is(opt, "--remote")) {
+                remote = try p.value();
+            } else if (p.is(opt, "--stale-after")) {
+                stale_after_s = try p.int(i64, 0);
+            } else if (p.is(opt, "--on-conflict")) {
+                const v = try p.value();
+                h.on_conflict = std.meta.stringToEnum(OnConflict, v) orelse
+                    return p.fail(error.InvalidValue, "invalid --on-conflict '{s}' (expected deny or ask)", .{v});
+            } else if (p.is(opt, "--fetch-interval")) {
+                h.fetch_interval_s = try p.int(u32, 0);
+            } else if (p.is(opt, "--no-push")) {
+                h.no_push = try p.flag();
+            } else return p.unknown(opt);
+        }
+        h.agent = if (agent) |a| try p.checkAgent(a) else null;
+        h.remote = remote;
+        h.stale_after_s = stale_after_s;
+        return .{ .hook = h };
+    }
+
+    if (std.mem.eql(u8, cmd, "mcp")) {
+        var m: McpArgs = .{};
+        while (try p.next()) |opt| {
+            if (p.is(opt, "--repo")) {
+                m.repo = try p.value();
+            } else if (p.is(opt, "--agent")) {
+                agent = try p.value();
+            } else if (p.is(opt, "--remote")) {
+                remote = try p.value();
+            } else if (p.is(opt, "--stale-after")) {
+                stale_after_s = try p.int(i64, 0);
+            } else return p.unknown(opt);
+        }
+        m.agent = if (agent) |a| try p.checkAgent(a) else null;
+        m.remote = remote;
+        m.stale_after_s = stale_after_s;
+        return .{ .mcp = m };
+    }
+
     return p.fail(error.UnknownCommand, "unknown command '{s}'", .{cmd});
 }
 
@@ -373,6 +450,26 @@ test "list, check and watch" {
     try t.expect((try testParse(arena, &.{ "list", "--help" })) == .help);
     try t.expect((try testParse(arena, &.{"version"})) == .version);
     try t.expect((try testParse(arena, &.{"--version"})) == .version);
+}
+
+test "hook and mcp" {
+    const t = std.testing;
+    var arena_state: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const h = (try testParse(arena, &.{ "hook", "pre-tool-use", "--on-conflict=ask", "--no-push" })).hook;
+    try t.expectEqual(HookEvent.@"pre-tool-use", h.event);
+    try t.expectEqual(OnConflict.ask, h.on_conflict);
+    try t.expect(h.no_push);
+    try t.expect(h.agent == null);
+    try t.expectError(error.MissingRequired, testParse(arena, &.{"hook"}));
+    try t.expectError(error.InvalidValue, testParse(arena, &.{ "hook", "stop" }));
+    try t.expectError(error.InvalidValue, testParse(arena, &.{ "hook", "session-end", "--on-conflict", "warn" }));
+
+    const m = (try testParse(arena, &.{ "mcp", "--repo", "/x", "--agent", "bot" })).mcp;
+    try t.expectEqualStrings("/x", m.repo.?);
+    try t.expectEqualStrings("bot", m.agent.?);
 }
 
 test "usage errors" {
