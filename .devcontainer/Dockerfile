@@ -1,0 +1,30 @@
+# Dev container for git-agents (Zig CLI, git plumbing based).
+FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04
+
+ARG ZIG_VERSION=0.17.1
+ARG ZIG_SHA256_X86_64=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ARG ZIG_SHA256_AARCH64=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+ARG TARGETARCH
+
+# git: plumbing commands + bare repos for integration tests
+# xz-utils: unpack the Zig tarball
+# file, jq: inspect built binaries / JSON payloads while developing
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      git ca-certificates curl xz-utils file jq \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) ZARCH=x86_64;  ZSUM="${ZIG_SHA256_X86_64}" ;; \
+      arm64) ZARCH=aarch64; ZSUM="${ZIG_SHA256_AARCH64}" ;; \
+      *) echo "unsupported arch: ${TARGETARCH}"; exit 1 ;; \
+    esac; \
+    NAME="zig-${ZARCH}-linux-${ZIG_VERSION}"; \
+    curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/${NAME}.tar.xz"; \
+    echo "${ZSUM}  /tmp/zig.tar.xz" | sha256sum -c -; \
+    mkdir -p /opt/zig; \
+    tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1; \
+    rm /tmp/zig.tar.xz; \
+    ln -s /opt/zig/zig /usr/local/bin/zig; \
+    zig version

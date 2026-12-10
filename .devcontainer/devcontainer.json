@@ -1,0 +1,29 @@
+{
+  "name": "git-agents (Zig)",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "args": { "ZIG_VERSION": "0.17.1" }
+  },
+  "remoteUser": "vscode",
+  "containerEnv": {
+    "ZIG_GLOBAL_CACHE_DIR": "/home/vscode/.cache/zig",
+    "ZIG_LOCAL_CACHE_DIR": "/home/vscode/.cache/zig-local"
+  },
+  "mounts": [
+    "source=git-agents-zig-cache,target=/home/vscode/.cache/zig,type=volume"
+  ],
+  "postCreateCommand": "sudo mkdir -p /home/vscode/.cache/zig-local && sudo chown -R vscode:vscode /home/vscode/.cache && git config --global --add safe.directory ${containerWorkspaceFolder} && zig version && git --version",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ziglang.vscode-zig"
+      ],
+      "settings": {
+        "zig.path": "zig",
+        "zig.zls.enabled": "on",
+        "editor.formatOnSave": true,
+        "[zig]": { "editor.defaultFormatter": "ziglang.vscode-zig" }
+      }
+    }
+  }
+}
