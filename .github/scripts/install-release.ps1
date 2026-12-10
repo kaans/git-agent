@@ -30,8 +30,10 @@ try {
         $left = (Get-ChildItem -Recurse -Force $prefix | ForEach-Object { $_.FullName }) -join ', '
         throw "left after uninstall: $left"
     }
+    Write-Output "::notice title=install-release::passed, LASTEXITCODE=$LASTEXITCODE"
 } catch {
-    $msg = "$step`: $($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" -replace "`r?`n", ' '
+    # Workflow commands need %, CR and LF escaped.
+    $msg = "$step`: $($_.Exception.Message)" -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
     Write-Output "::error title=install-release::$msg"
     throw
 }
