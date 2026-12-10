@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "git-agents": {
+      "source": {
+        "source": "github",
+        "repo": "kaans/git-agent"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "git-agents@git-agents": true
+  }
+}
