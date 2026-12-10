@@ -64,7 +64,7 @@ for your machine (Linux and macOS, x86_64 and aarch64; Windows: [below](#windows
 release's `SHA256SUMS` and unpacks it into `~/.local`. With `~/.local/bin` on
 `PATH`, `git agents` then works in every repository.
 
-- Options go after `sh -s --`: `--version 0.1.1`, `--prefix /usr/local`. For a
+- Options go after `sh -s --`: `--version 0.2.0`, `--prefix /usr/local`. For a
   prefix you can't write to, pipe it into `sudo sh -s -- --prefix /usr/local`.
 - It doesn't touch your shell configuration: if `<prefix>/bin` isn't on
   `PATH`, it says so.
@@ -82,8 +82,8 @@ release's `SHA256SUMS` and unpacks it into `~/.local`. With `~/.local/bin` on
 To install an archive by hand, unpack it into a prefix with `bin/` on your `PATH`:
 
 ```sh
-gh release download v0.1.1 --repo kaans/git-agent --pattern '*-x86_64-linux.tar.gz'
-tar -xzf git-agents-0.1.1-x86_64-linux.tar.gz --strip-components=1 -C ~/.local
+gh release download v0.2.0 --repo kaans/git-agent --pattern '*-x86_64-linux.tar.gz'
+tar -xzf git-agents-0.2.0-x86_64-linux.tar.gz --strip-components=1 -C ~/.local
 ```
 
 ### Windows
@@ -100,7 +100,7 @@ ARM64), checks it against `SHA256SUMS`, unpacks it into
 In a new terminal, `git agents` then works in every repository. It needs
 nothing but Windows and [Git for Windows](https://git-scm.com/download/win).
 
-- Options: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kaans/git-agent/master/install.ps1))) -Version 0.1.1 -Prefix C:\Tools\git-agents`.
+- Options: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kaans/git-agent/master/install.ps1))) -Version 0.2.0 -Prefix C:\Tools\git-agents`.
   `-NoPath` leaves `Path` alone, `-NoVerify` skips the checksum check, for
   that run only.
 - `update-git-agents`, installed next to `git-agents.exe`, updates with the
@@ -112,7 +112,7 @@ nothing but Windows and [Git for Windows](https://git-scm.com/download/win).
   used instead.
 - From a checkout: `powershell -ExecutionPolicy Bypass -File install.ps1`
   (Windows' default policy doesn't run script files), or with archives built
-  here, `-From zig-out\release -Version 0.1.1`.
+  here, `-From zig-out\release -Version 0.2.0`.
 
 By hand: unpack `git-agents-<version>-<arch>-windows.zip` anywhere and add its
 `bin` to `Path`.
@@ -132,7 +132,7 @@ or build the release archives and install from them:
 
 ```sh
 zig build release                                       # -> zig-out/release/
-sh install.sh --from zig-out/release --version 0.1.1
+sh install.sh --from zig-out/release --version 0.2.0
 ```
 
 ### Releasing
@@ -362,7 +362,7 @@ git agents tui --agent bob                                       # q quits
 ```
 
 A release as users get it: `zig build release`, then
-`sh install.sh --from zig-out/release --version 0.1.1 --prefix /tmp/ga` and
+`sh install.sh --from zig-out/release --version 0.2.0 --prefix /tmp/ga` and
 `/tmp/ga/bin/git-agents version`. The Windows zips are in `zig-out/release/`
 too; run them on a Windows machine. Cross-compiled test binaries for Windows
 build with `zig build test -Dtarget=x86_64-windows`, but only run there.
