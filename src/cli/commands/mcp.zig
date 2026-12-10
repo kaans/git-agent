@@ -295,7 +295,7 @@ fn errorResponse(arena: std.mem.Allocator, id: std.json.Value, code: i32, messag
 
 const instructions =
     \\git-agents coordinates several AI agents working in the same git repository. Each agent publishes its status (working, idle or blocked) and the files or directories it works on as refs/agents/<agent-id>, synced through the git remote.
-    \\Before you start a task, call check_files with the paths you plan to change; if another active agent claims them, work on something else. Then call set_status with state "working" and those files; when you finish, call set_status with state "idle". Use list_agents to see who works on what.
+    \\Before you start a task, call check_files with the paths you plan to change; if another active agent claims them, you may still work on them, but keep your changes easy to merge and tell the user who else works there. Then call set_status with state "working" and those files; when you finish, call set_status with state "idle". Use list_agents to see who works on what.
 ;
 
 /// The tools/list result.

@@ -22,7 +22,9 @@ pub const Command = union(enum) {
 
 pub const HookEvent = enum { @"session-start", @"pre-tool-use", @"session-end" };
 
-pub const OnConflict = enum { deny, ask };
+/// What the pre-tool-use hook does when another active agent claims the file:
+/// allow the edit and tell Claude, ask the user, or deny the edit.
+pub const OnConflict = enum { allow, ask, deny };
 
 /// `git agents hook <event>`: a Claude Code hook; reads the event JSON from stdin.
 pub const HookArgs = struct {
@@ -31,7 +33,8 @@ pub const HookArgs = struct {
     agent: ?[]const u8 = null,
     remote: []const u8 = default_remote,
     stale_after_s: i64 = status_mod.default_stale_after_s,
-    on_conflict: OnConflict = .deny,
+    /// null: $GIT_AGENTS_ON_CONFLICT, else allow.
+    on_conflict: ?OnConflict = null,
     /// Fetch refs/agents/* at most this often before an edit.
     fetch_interval_s: u32 = 30,
     /// Write claims locally only.
@@ -269,7 +272,7 @@ pub fn parse(
             } else if (p.is(opt, "--on-conflict")) {
                 const v = try p.value();
                 h.on_conflict = std.meta.stringToEnum(OnConflict, v) orelse
-                    return p.fail(error.InvalidValue, "invalid --on-conflict '{s}' (expected deny or ask)", .{v});
+                    return p.fail(error.InvalidValue, "invalid --on-conflict '{s}' (expected allow, ask or deny)", .{v});
             } else if (p.is(opt, "--fetch-interval")) {
                 h.fetch_interval_s = try p.int(u32, 0);
             } else if (p.is(opt, "--no-push")) {
@@ -460,7 +463,8 @@ test "hook and mcp" {
 
     const h = (try testParse(arena, &.{ "hook", "pre-tool-use", "--on-conflict=ask", "--no-push" })).hook;
     try t.expectEqual(HookEvent.@"pre-tool-use", h.event);
-    try t.expectEqual(OnConflict.ask, h.on_conflict);
+    try t.expectEqual(OnConflict.ask, h.on_conflict.?);
+    try t.expect((try testParse(arena, &.{ "hook", "pre-tool-use" })).hook.on_conflict == null);
     try t.expect(h.no_push);
     try t.expect(h.agent == null);
     try t.expectError(error.MissingRequired, testParse(arena, &.{"hook"}));

@@ -25,10 +25,11 @@ and `git agents check` tells another agent about an overlap before it edits.
   are not verified yet. The refs are visible to everyone who can read the
   repository.
 - **Agents take part through Claude Code hooks, an MCP server or the CLI.**
-  The [Claude Code plugin](#claude-code) blocks conflicting edits and claims
-  edited files by itself; other agents call the CLI by a rule in their
-  instructions, see below. Edits made through shell commands (`sed`, scripts)
-  pass the hooks unchecked.
+  The [Claude Code plugin](#claude-code) claims edited files and tells Claude
+  when another agent works on the same file (optionally it asks or blocks);
+  other agents call the CLI by a rule in their instructions, see below.
+  Edits made through shell commands (`sed`, scripts) pass the hooks
+  unchecked.
 - **Agents that are gone** stay listed as stale until their ref is deleted
   (see [How it is stored](#how-it-is-stored)).
 
@@ -150,7 +151,7 @@ git agents list   [--active-only] [--fetch]
 git agents check  --files <p1,p2> [--agent <id>] [--fetch]
 git agents watch  [--interval <seconds>] [--all] [--count <n>]
 git agents tui    [--interval <seconds>] [--all]
-git agents hook   <session-start|pre-tool-use|session-end> [--on-conflict <deny|ask>] [--fetch-interval <seconds>] [--no-push]
+git agents hook   <session-start|pre-tool-use|session-end> [--on-conflict <allow|ask|deny>] [--fetch-interval <seconds>] [--no-push]
 git agents mcp    [--repo <dir>]
 ```
 
@@ -271,7 +272,7 @@ What a session then does by itself:
 | When | What happens |
 |------|--------------|
 | Session start | Fetches `refs/agents/*` and tells Claude its agent id and what the other active agents work on. The id is `$GIT_AGENTS_ID` if set, else `claude-` plus the first 8 characters of the session id; it is exported to the session's shell commands. |
-| Before `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | Fetches (at most every 30 s). If another active agent claims the file, the edit is denied and Claude sees who holds it and why. Otherwise the file is added to the agent's claims, which are pushed. |
+| Before `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | Fetches (at most every 30 s). Adds the file to the agent's claims and pushes them. If another active agent claims the file too, the edit still goes ahead, and Claude is told who holds it and why. With `--on-conflict ask` (or `GIT_AGENTS_ON_CONFLICT=ask`) the user is asked first, with `--on-conflict deny` the edit is refused; in both cases the file is not claimed. |
 | Session end | Sets the agent idle and pushes, so its files are free again. |
 
 The MCP server gives Claude three tools: `list_agents`, `check_files` and
@@ -293,7 +294,11 @@ Without the plugin, the same hooks go into `.claude/settings.json`:
 
 and the MCP server is added with `claude mcp add git-agents -- git-agents mcp`.
 
-Hook options: `--on-conflict ask` asks the user instead of denying the edit;
+Hook options: `--on-conflict <allow|ask|deny>` decides what happens to an
+edit of a file another agent claims: go ahead and tell Claude (`allow`, the
+default), ask the user (`ask`), or refuse it (`deny`). With the plugin, set
+`GIT_AGENTS_ON_CONFLICT` instead, e.g. in `.claude/settings.json`:
+`{ "env": { "GIT_AGENTS_ON_CONFLICT": "ask" } }`. Further:
 `--fetch-interval <seconds>` changes the 30 s fetch throttle; `--no-push`
 keeps claims local (agents on one machine); `--agent`, `--remote` and
 `--stale-after` as for the other commands. A hook never fails a session: if

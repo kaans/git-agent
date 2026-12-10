@@ -5,9 +5,11 @@
 //! - session-start: fetches, tells Claude its agent id and the active claims
 //!   of the other agents (additionalContext), and exports GIT_AGENTS_ID to
 //!   the session's Bash commands via $CLAUDE_ENV_FILE.
-//! - pre-tool-use: for Edit, Write, MultiEdit and NotebookEdit, denies (or
-//!   asks about) an edit of a path that another active agent claims, and
-//!   otherwise claims the path for this agent and pushes the claim.
+//! - pre-tool-use: for Edit, Write, MultiEdit and NotebookEdit, claims the
+//!   path for this agent and pushes the claim. If another active agent
+//!   claims it too, Claude is told so (--on-conflict allow, the default);
+//!   with ask the user decides, with deny the edit is refused; in both
+//!   cases nothing is claimed.
 //! - session-end: sets this agent idle and pushes.
 
 const std = @import("std");
@@ -69,7 +71,7 @@ pub fn handle(ctx: *common.Context, environ_map: ?*const std.process.Environ.Map
 
     switch (opts.event) {
         .@"session-start" => try sessionStart(ctx, environ_map, opts, repo, agent, env_agent == null),
-        .@"pre-tool-use" => try preToolUse(ctx, opts, repo, agent, obj),
+        .@"pre-tool-use" => try preToolUse(ctx, opts, onConflict(environ_map, opts), repo, agent, obj),
         .@"session-end" => try sessionEnd(ctx, opts, agent),
     }
 }
@@ -96,7 +98,7 @@ fn sessionStart(
     const w = &aw.writer;
     try w.print(
         \\git-agents: several agents may work in this repository at the same time. You are agent "{s}".
-        \\Before you edit a file, a hook checks that no other active agent claims it: an edit of a claimed path is blocked, and every file you edit is claimed for you and pushed to refs/agents/{s}. When the session ends you are set idle.
+        \\Every file you edit is claimed for you and pushed to refs/agents/{s}. If another active agent claims a file you edit, a hook tells you who and why (or, if so configured, asks the user or blocks the edit). When the session ends you are set idle.
         \\To announce a larger task before you start, claim its files or directories up front: `git agents status --state working --files <p1,p2> --plan <id> --msg "<what>" --push` (GIT_AGENTS_ID is set), or the git-agents MCP tools with agent "{s}". `git agents list --fetch` shows everyone.
         \\
     , .{ agent, agent, agent });
@@ -128,7 +130,7 @@ fn sessionStart(
     try ctx.out.writeByte('\n');
 }
 
-fn preToolUse(ctx: *common.Context, opts: args.HookArgs, repo: Repo, agent: []const u8, obj: std.json.ObjectMap) !void {
+fn preToolUse(ctx: *common.Context, opts: args.HookArgs, on_conflict: args.OnConflict, repo: Repo, agent: []const u8, obj: std.json.ObjectMap) !void {
     const tool = getString(obj, "tool_name") orelse return;
     for (edit_tools) |t| {
         if (std.mem.eql(u8, t, tool)) break;
@@ -154,11 +156,23 @@ fn preToolUse(ctx: *common.Context, opts: args.HookArgs, repo: Repo, agent: []co
             try common.writeConflict(ctx.arena, w, c, now);
             try w.writeByte('\n');
         }
-        try w.print(
-            \\You are agent "{s}". Leave this file to that agent: work on something else, or wait until it is idle (`git agents list --fetch`). Edit it anyway only if the user tells you to.
-        , .{agent});
-        try writeDecision(ctx.out, @tagName(opts.on_conflict), aw.written());
-        return;
+        switch (on_conflict) {
+            .allow => {
+                try w.print(
+                    \\You are agent "{s}". Your edit goes ahead and the file is now claimed by you too. Keep your change compatible with theirs, since both edits will have to be merged, and tell the user that you both work on it.
+                , .{agent});
+                // No permission decision: the edit goes through the usual checks.
+                try writeContext(ctx.out, aw.written());
+            },
+            .ask, .deny => {
+                try w.print(
+                    \\You are agent "{s}". Leave this file to that agent: work on something else, or wait until it is idle (`git agents list --fetch`). Edit it anyway only if the user tells you to.
+                , .{agent});
+                // Not claimed: the edit may not happen.
+                try writeDecision(ctx.out, @tagName(on_conflict), aw.written());
+                return;
+            },
+        }
     }
 
     try claim(ctx, opts, statuses, agent, path, now);
@@ -207,6 +221,21 @@ fn sessionEnd(ctx: *common.Context, opts: args.HookArgs, agent: []const u8) !voi
         error.GitFailed => warn("set idle locally, but the push to '{s}' failed: {s}", .{ opts.remote, ctx.git.last_error }),
         else => return err,
     };
+}
+
+/// Context for Claude about the edit, without a permission decision.
+fn writeContext(out: *Io.Writer, text: []const u8) !void {
+    var s: std.json.Stringify = .{ .writer = out };
+    try s.beginObject();
+    try s.objectField("hookSpecificOutput");
+    try s.beginObject();
+    try s.objectField("hookEventName");
+    try s.write("PreToolUse");
+    try s.objectField("additionalContext");
+    try s.write(text);
+    try s.endObject();
+    try s.endObject();
+    try out.writeByte('\n');
 }
 
 fn writeDecision(out: *Io.Writer, decision: []const u8, reason: []const u8) !void {
@@ -370,4 +399,18 @@ test under {
     try t.expect(under("/r", "/r") == null);
     try t.expect(under("/rx/a", "/r") == null);
     try t.expect(under("/other/a", "/r") == null);
+}
+
+/// Environment variable with the default for --on-conflict, so that plugin
+/// users can change it in their settings.
+pub const on_conflict_env_var = "GIT_AGENTS_ON_CONFLICT";
+
+/// --on-conflict, else $GIT_AGENTS_ON_CONFLICT, else allow.
+fn onConflict(environ_map: ?*const std.process.Environ.Map, opts: args.HookArgs) args.OnConflict {
+    if (opts.on_conflict) |c| return c;
+    const v = (if (environ_map) |m| m.get(on_conflict_env_var) else null) orelse return .allow;
+    return std.meta.stringToEnum(args.OnConflict, std.mem.trim(u8, v, " ")) orelse {
+        warn("ignoring {s}='{s}' (expected allow, ask or deny)", .{ on_conflict_env_var, v });
+        return .allow;
+    };
 }

@@ -330,7 +330,7 @@ test "usage errors and empty repositories" {
     try expectContains((try f.agents("a", &.{"list"})).stdout, "envbot  working");
 }
 
-test "claude code hooks claim edited files and block conflicting edits" {
+test "claude code hooks claim edited files and report conflicting edits" {
     var f: Fixture = undefined;
     try f.init();
     defer f.deinit();
@@ -355,15 +355,22 @@ test "claude code hooks claim edited files and block conflicting edits" {
     try expectContains(list_b, "claude-aaaa1111  working");
     try expectContains(list_b, "  src/x.zig");
 
-    // Agent b sees the claim at its session start and may not edit the file.
+    // Agent b sees the claim at its session start. With --on-conflict deny
+    // or ask, its edit of the file is refused or asked about, and not claimed.
     const start_b = try f.agentsInput("b", &.{ "hook", "session-start" }, try f.hookInput("bbbb2222", "b", null, null));
     try expectContains(start_b.stdout, "- claude-aaaa1111: working");
-    const edit_b = try f.agentsInput("b", &.{ "hook", "pre-tool-use" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
-    try t.expectEqual(@as(u8, 0), edit_b.code);
-    try expectContains(edit_b.stdout, "\"permissionDecision\":\"deny\"");
-    try expectContains(edit_b.stdout, "src/x.zig overlaps src/x.zig of agent claude-aaaa1111");
+    const deny_b = try f.agentsInput("b", &.{ "hook", "pre-tool-use", "--on-conflict", "deny" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
+    try t.expectEqual(@as(u8, 0), deny_b.code);
+    try expectContains(deny_b.stdout, "\"permissionDecision\":\"deny\"");
+    try expectContains(deny_b.stdout, "src/x.zig overlaps src/x.zig of agent claude-aaaa1111");
     const ask_b = try f.agentsInput("b", &.{ "hook", "pre-tool-use", "--on-conflict", "ask" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
     try expectContains(ask_b.stdout, "\"permissionDecision\":\"ask\"");
+    // $GIT_AGENTS_ON_CONFLICT is the default for the option.
+    try f.env.put("GIT_AGENTS_ON_CONFLICT", "deny");
+    const env_b = try f.agentsInput("b", &.{ "hook", "pre-tool-use" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
+    try expectContains(env_b.stdout, "\"permissionDecision\":\"deny\"");
+    _ = f.env.swapRemove("GIT_AGENTS_ON_CONFLICT");
+    try expectNotContains((try f.agents("a", &.{ "list", "--fetch" })).stdout, "claude-bbbb2222");
 
     // Other files, other tools and files outside the repository pass.
     try t.expectEqualStrings("", (try f.agentsInput("b", &.{ "hook", "pre-tool-use" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/docs/y.md")))).stdout);
@@ -373,13 +380,22 @@ test "claude code hooks claim edited files and block conflicting edits" {
     try expectContains(list_a, "claude-bbbb2222  working");
     try expectContains(list_a, "  docs/y.md");
 
+    // By default the edit goes ahead: Claude is told about the other agent,
+    // no permission decision is made, and b claims the file too.
+    const edit_b = try f.agentsInput("b", &.{ "hook", "pre-tool-use" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
+    try t.expectEqual(@as(u8, 0), edit_b.code);
+    try expectContains(edit_b.stdout, "\"additionalContext\":\"git-agents: another active agent claims this path");
+    try expectContains(edit_b.stdout, "src/x.zig overlaps src/x.zig of agent claude-aaaa1111");
+    try expectNotContains(edit_b.stdout, "permissionDecision");
+    try expectContains((try f.agents("a", &.{ "list", "--fetch" })).stdout, "docs/y.md,src/x.zig");
+
     // A second file adds to the claims of agent a.
     _ = try f.agentsInput("a", &.{ "hook", "pre-tool-use" }, try f.hookInput("AAAA1111-2222", "a", "Edit", f.path("a/README.md")));
     try expectContains((try f.agents("b", &.{ "list", "--fetch" })).stdout, "src/x.zig,README.md");
 
-    // Session end: a is idle, so b may edit the file now.
+    // Session end: a is idle, so even --on-conflict deny lets b edit the file.
     try t.expectEqual(@as(u8, 0), (try f.agentsInput("a", &.{ "hook", "session-end" }, try f.hookInput("AAAA1111-2222", "a", null, null))).code);
-    const after = try f.agentsInput("b", &.{ "hook", "pre-tool-use", "--fetch-interval", "0" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
+    const after = try f.agentsInput("b", &.{ "hook", "pre-tool-use", "--on-conflict", "deny", "--fetch-interval", "0" }, try f.hookInput("bbbb2222", "b", "Edit", f.path("b/src/x.zig")));
     try t.expectEqualStrings("", after.stdout);
     try expectContains((try f.agents("a", &.{ "list", "--fetch" })).stdout, "claude-aaaa1111  idle");
 
