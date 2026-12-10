@@ -3,7 +3,15 @@
     .version = "0.1.0",
     .fingerprint = 0xf9a24c79bc494ccd, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
-    .dependencies = .{},
+    .dependencies = .{
+        // Terminal UI (`git agents tui`). A libvaxis main commit on Zig 0.17;
+        // only fetched when -Dtui=true (default).
+        .vaxis = .{
+            .url = "git+https://github.com/rockorager/libvaxis#74b7d916c8879e5379f428ea8c4d43d1a1bb061b",
+            .hash = "vaxis-0.6.0-BWNV_J2zDQArkPcsc2nkktgxfg2r0u1AwwQP9WLugo_1",
+            .lazy = true,
+        },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",

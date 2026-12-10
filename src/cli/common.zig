@@ -4,7 +4,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Git = @import("../git/plumbing.zig").Git;
-const codec = @import("../protocol/codec.zig");
+const store = @import("../store.zig");
 const status_mod = @import("../protocol/status.zig");
 const AgentStatus = status_mod.AgentStatus;
 
@@ -24,21 +24,7 @@ pub const Context = struct {
     /// cannot be decoded (e.g. written by a newer version) are skipped with
     /// a warning on stderr.
     pub fn loadStatuses(ctx: *Context) ![]AgentStatus {
-        const raw = try ctx.git.readStatuses();
-        var list: std.ArrayList(AgentStatus) = try .initCapacity(ctx.arena, raw.len);
-        for (raw) |r| {
-            var s = codec.decode(ctx.arena, r.payload) catch |err| switch (err) {
-                error.OutOfMemory => return err,
-                else => {
-                    std.debug.print("git-agents: warning: skipping {s}: {t}\n", .{ r.agent_id, err });
-                    continue;
-                },
-            };
-            // The ref name is authoritative: only its owner pushes to it.
-            s.agent_id = r.agent_id;
-            list.appendAssumeCapacity(s);
-        }
-        return list.items;
+        return store.loadStatuses(&ctx.git, false);
     }
 };
 

@@ -12,6 +12,7 @@ pub const Command = union(enum) {
     list: ListArgs,
     check: CheckArgs,
     watch: WatchArgs,
+    tui: TuiArgs,
     help,
 };
 
@@ -49,6 +50,15 @@ pub const WatchArgs = struct {
     all: bool = false,
     /// Exit after this many fetch cycles; null = run until interrupted.
     count: ?u32 = null,
+    agent: ?[]const u8 = null,
+    remote: []const u8 = default_remote,
+    stale_after_s: i64 = status_mod.default_stale_after_s,
+};
+
+pub const TuiArgs = struct {
+    interval_s: u32 = 10,
+    /// Start with idle and stale agents shown too.
+    all: bool = false,
     agent: ?[]const u8 = null,
     remote: []const u8 = default_remote,
     stale_after_s: i64 = status_mod.default_stale_after_s,
@@ -190,6 +200,27 @@ pub fn parse(
         return .{ .watch = w };
     }
 
+    if (std.mem.eql(u8, cmd, "tui")) {
+        var u: TuiArgs = .{};
+        while (try p.next()) |opt| {
+            if (p.is(opt, "--interval")) {
+                u.interval_s = try p.int(u32, 1);
+            } else if (p.is(opt, "--all")) {
+                u.all = try p.flag();
+            } else if (p.is(opt, "--agent")) {
+                agent = try p.value();
+            } else if (p.is(opt, "--remote")) {
+                remote = try p.value();
+            } else if (p.is(opt, "--stale-after")) {
+                stale_after_s = try p.int(i64, 0);
+            } else return p.unknown(opt);
+        }
+        u.agent = if (agent) |a| try p.checkAgent(a) else null;
+        u.remote = remote;
+        u.stale_after_s = stale_after_s;
+        return .{ .tui = u };
+    }
+
     return p.fail(error.UnknownCommand, "unknown command '{s}'", .{cmd});
 }
 
@@ -321,6 +352,10 @@ test "list, check and watch" {
     try t.expectEqual(@as(u32, 30), w.interval_s);
     try t.expectEqual(@as(u32, 2), w.count.?);
     try t.expectEqual(@as(u32, 10), (try testParse(arena, &.{"watch"})).watch.interval_s);
+
+    const u = (try testParse(arena, &.{ "tui", "--all", "--remote", "upstream" })).tui;
+    try t.expect(u.all);
+    try t.expectEqualStrings("upstream", u.remote);
 
     try t.expect((try testParse(arena, &.{})) == .help);
     try t.expect((try testParse(arena, &.{ "list", "--help" })) == .help);

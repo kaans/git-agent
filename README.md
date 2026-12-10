@@ -15,6 +15,7 @@ git agents status --agent <id> --state <working|idle|blocked> [--plan <plan-id>]
 git agents list   [--active-only] [--fetch]
 git agents check  --files <p1,p2> [--agent <id>] [--fetch]
 git agents watch  [--interval <seconds>] [--all] [--count <n>]
+git agents tui    [--interval <seconds>] [--all]
 ```
 
 Options shared by the commands:
@@ -82,6 +83,42 @@ Codeberg, the delay between fetches adapts:
 - fetch failed: x2 per failure, up to 5 minutes
 - every delay gets +/-10% jitter so that agents do not poll in lockstep
 
+### tui
+
+Interactive terminal UI, built with [libvaxis](https://github.com/rockorager/libvaxis).
+It shows the same data as `list` and `check`, live:
+
+```
+ git agents   1 Agents   2 Files                               2 in conflict  2 active  3 total
+   AGENT      STATE            AGE   PLAN  FILES              MESSAGE
+ ! alice      working          2m    P1    src/lib,README.md  refactor parser
+ ! bob (you)  blocked          50s   -     src/lib/util.zig   waiting for review
+── alice ──────────────────────────────────────────────────────────────────────────────────────
+ State     working
+ Updated   2m ago  (2026-12-10 09:30 UTC)
+ Plan      P1
+ Message   refactor parser
+ Files     src/lib  ! also claimed by bob (src/lib/util.zig)
+           README.md
+ origin  fetched 10s ago  next in 15s    ↑↓ move  a all  s sort: name  r fetch  ? help  q quit
+```
+
+- **1 Agents**: one row per agent with the details of the selected one. `!`
+  marks agents whose claims overlap with another active agent.
+- **2 Files**: one row per claimed path with the agents on it, conflicts first.
+- Keys: `↑` `↓` / `j` `k`, `PgUp` `PgDn`, `g` `G`, `1` `2` `Tab` for the views,
+  `a` active only or all, `s` sort, `r` fetch now, `?` help, `q` quit. Rows,
+  tabs and the keys in the bottom line can be clicked.
+- A background thread fetches with the same backoff as `watch` and also picks
+  up statuses written in this clone, so the UI never blocks on the network.
+- Colors are the terminal's own 16, so it follows a light or dark theme.
+
+`--all` starts with idle and stale agents shown. With `--agent` (or
+`$GIT_AGENTS_ID`) the own agent is marked `(you)`.
+
+The TUI is optional: `zig build -Dtui=false` builds without it and without
+fetching libvaxis.
+
 ## How it is stored
 
 - Every agent writes only to its own ref, `refs/agents/<agent-id>`, so pushes
@@ -113,8 +150,9 @@ git, git-native-issue and the Zig VS Code extension.
 ```
 zig build                          # -> zig-out/bin/git-agents (static on Linux)
 zig build -Doptimize=ReleaseSmall
+zig build -Dtui=false              # without the terminal UI (no libvaxis)
 zig build run -- list
-zig build test                     # unit tests
+zig build test                     # unit tests (library and TUI)
 zig build test-integration         # local bare repo as remote, two simulated agents
 ```
 
@@ -148,6 +186,10 @@ src/git/plumbing.zig      wrapper for git plumbing (hash-object, mktree, commit-
 src/git/refs.zig          refs/agents/* naming, agent id validation, refspecs
 src/protocol/status.zig   wire-format independent data model, staleness, path overlap
 src/protocol/codec.zig    serialization boundary (swappable wire format)
+src/store.zig             reads all agent statuses (plumbing + codec)
 src/sync/backoff.zig      polling interval with backoff for watch
+src/tui/main.zig          `tui`: terminal setup, event loop, fetch worker
+src/tui/State.zig         what the TUI shows and what input does to it (no terminal needed)
+src/tui/view.zig          draws the state with libvaxis, records what is clickable
 tests/integration/        tests against a local bare repository
 ```

@@ -2,6 +2,21 @@
 
 const std = @import("std");
 const git_agents = @import("git_agents");
+const build_options = @import("build_options");
+
+const tui = if (build_options.tui) @import("tui") else struct {};
+
+pub const std_options: std.Options = .{
+    // libvaxis logs debug output (e.g. on every resize) that must not leak
+    // into the user's terminal.
+    .log_scope_levels = &.{.{ .scope = .vaxis, .level = .warn }},
+};
+
+/// With the TUI, a panic first gives the terminal back: cooked mode, the
+/// main screen, no mouse reports.
+pub const panic = std.debug.FullPanic(
+    if (build_options.tui) tui.panic else std.debug.defaultPanic,
+);
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -13,6 +28,12 @@ pub fn main(init: std.process.Init) !void {
         try init.environ_map.put("GIT_TERMINAL_PROMPT", "0");
     }
 
-    const code = git_agents.cli.run(arena, init.io, init.environ_map, args[1..]);
+    const code = git_agents.cli.run(.{
+        .arena = arena,
+        .gpa = init.gpa,
+        .io = init.io,
+        .environ_map = init.environ_map,
+        .tui = if (build_options.tui) tui.run else null,
+    }, args[1..]);
     std.process.exit(code);
 }

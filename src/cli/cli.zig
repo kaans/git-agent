@@ -7,6 +7,8 @@ const common = @import("common.zig");
 
 pub const args = args_mod;
 pub const Context = common.Context;
+pub const sanitize = common.sanitize;
+pub const fmtAge = common.fmtAge;
 pub const commands = struct {
     pub const status = @import("commands/status.zig");
     pub const list = @import("commands/list.zig");
@@ -19,6 +21,19 @@ pub const agent_env_var = "GIT_AGENTS_ID";
 
 pub const exit_usage: u8 = 2;
 pub const exit_failure: u8 = 3;
+
+/// What the process hands to the CLI.
+pub const Env = struct {
+    /// Lives until the process exits.
+    arena: std.mem.Allocator,
+    /// For long-running parts (the TUI) that free what they allocate.
+    gpa: std.mem.Allocator,
+    io: Io,
+    environ_map: *std.process.Environ.Map,
+    /// The terminal UI, if it was built in (`-Dtui`). It lives in its own
+    /// module, which depends on this one, so it is passed in.
+    tui: ?*const fn (env: Env, opts: args_mod.TuiArgs) anyerror!u8 = null,
+};
 
 pub const usage =
     \\usage: git agents <command> [options]
@@ -33,6 +48,8 @@ pub const usage =
     \\      Exit 1 if another active agent works on the same files/directories.
     \\  watch  [--interval <seconds>] [--all] [--count <n>]
     \\      Live monitor; fetches refs/agents/* with backoff.
+    \\  tui    [--interval <seconds>] [--all]
+    \\      Interactive terminal UI: agents, claimed files and conflicts.
     \\
     \\common options:
     \\  --agent <id>             own agent id (default: $GIT_AGENTS_ID)
@@ -43,20 +60,14 @@ pub const usage =
     \\
 ;
 
-/// Runs the CLI and returns the process exit code. `arena` must live until
-/// the process exits.
-pub fn run(
-    arena: std.mem.Allocator,
-    io: Io,
-    environ_map: *const std.process.Environ.Map,
-    argv: []const []const u8,
-) u8 {
+/// Runs the CLI and returns the process exit code.
+pub fn run(env: Env, argv: []const []const u8) u8 {
     var out_buffer: [4096]u8 = undefined;
-    var out_file = Io.File.stdout().writer(io, &out_buffer);
+    var out_file = Io.File.stdout().writer(env.io, &out_buffer);
     const out = &out_file.interface;
 
     var diag: args_mod.Diagnostic = .{};
-    const command = args_mod.parse(arena, argv, environ_map.get(agent_env_var), &diag) catch |err| {
+    const command = args_mod.parse(env.arena, argv, env.environ_map.get(agent_env_var), &diag) catch |err| {
         if (err == error.OutOfMemory) {
             std.debug.print("git-agents: out of memory\n", .{});
             return exit_failure;
@@ -66,10 +77,10 @@ pub fn run(
     };
 
     var ctx: Context = .{
-        .arena = arena,
-        .io = io,
+        .arena = env.arena,
+        .io = env.io,
         .out = out,
-        .git = .{ .arena = arena, .io = io, .environ_map = environ_map },
+        .git = .{ .arena = env.arena, .io = env.io, .environ_map = env.environ_map },
     };
 
     const result = switch (command) {
@@ -81,6 +92,10 @@ pub fn run(
         .list => |o| commands.list.run(&ctx, o),
         .check => |o| commands.check.run(&ctx, o),
         .watch => |o| commands.watch.run(&ctx, o),
+        .tui => |o| if (env.tui) |tui| tui(env, o) else blk: {
+            std.debug.print("git-agents: this build has no terminal UI (built with -Dtui=false)\n", .{});
+            break :blk @as(anyerror!u8, exit_usage);
+        },
     };
     const code = result catch |err| blk: {
         switch (err) {

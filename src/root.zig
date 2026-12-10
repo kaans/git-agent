@@ -10,6 +10,7 @@ pub const protocol = struct {
     pub const status = @import("protocol/status.zig");
     pub const codec = @import("protocol/codec.zig");
 };
+pub const store = @import("store.zig");
 pub const sync = struct {
     pub const backoff = @import("sync/backoff.zig");
 };
@@ -27,5 +28,6 @@ test {
     _ = @import("git/refs.zig");
     _ = @import("protocol/status.zig");
     _ = @import("protocol/codec.zig");
+    _ = @import("store.zig");
     _ = @import("sync/backoff.zig");
 }
