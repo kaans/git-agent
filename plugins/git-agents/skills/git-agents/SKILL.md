@@ -13,14 +13,18 @@ Your agent id is given at session start (it is also in `$GIT_AGENTS_ID`).
 The plugin's hooks already:
 
 - claim every file you edit for you, and set you idle when the session ends;
+- keep your status fresh while you work (also when you only read or run
+  tests), and show you your status and the other agents with each prompt;
 - tell you when another active agent claims a file you edit. By default your
   edit still goes ahead; if the user set `GIT_AGENTS_ON_CONFLICT` to `ask` or
   `deny`, the user is asked first or the edit is refused.
 
-What is left to you:
+What is left to you, because the hooks only add files and never change your
+plan or message:
 
-1. **Before a larger task**, check and claim its paths up front, so that
-   others see what you are about to change:
+1. **Before each new task**, check and claim its paths up front, with a plan
+   id and a message saying what you do, so that others see what you are
+   about to change:
    - MCP: `check_files` with the paths, then `set_status` with
      `state: "working"`, the paths, a `plan` id and a `msg`.
    - CLI: `git agents check --fetch --files src/parser,docs/parser.md`, then

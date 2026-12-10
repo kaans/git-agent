@@ -10,6 +10,12 @@
 //!   claims it too, Claude is told so (--on-conflict allow, the default);
 //!   with ask the user decides, with deny the edit is refused; in both
 //!   cases nothing is claimed.
+//! - user-prompt-submit and post-tool-use: a heartbeat. It fetches (at most
+//!   every --fetch-interval) and pushes a working or blocked status again
+//!   once it is --refresh-after old, so that it does not go stale while the
+//!   agent reads or runs tests. user-prompt-submit also tells Claude its
+//!   status and the other active agents, and asks it to publish a new task
+//!   (plan, message, files) before it begins.
 //! - session-end: sets this agent idle and pushes.
 
 const std = @import("std");
@@ -22,15 +28,14 @@ const refs = @import("../../git/refs.zig");
 const status_mod = @import("../../protocol/status.zig");
 const AgentStatus = status_mod.AgentStatus;
 
-/// Own claims are rewritten at least this often while editing, so that they
-/// never become stale during a long session.
-pub const refresh_after_s: i64 = 10 * 60;
-
 /// Tools whose input names a file that is about to change.
 const edit_tools = [_][]const u8{ "Edit", "Write", "MultiEdit", "NotebookEdit" };
 
 /// Name of the fetch timestamp file in the git directory.
 const fetch_stamp = "git-agents-fetched";
+
+/// post-tool-use runs a heartbeat at most this often per agent.
+const heartbeat_interval_s: i64 = 60;
 
 const max_input = 64 * 1024 * 1024;
 
@@ -71,7 +76,9 @@ pub fn handle(ctx: *common.Context, environ_map: ?*const std.process.Environ.Map
 
     switch (opts.event) {
         .@"session-start" => try sessionStart(ctx, environ_map, opts, repo, agent, env_agent == null),
+        .@"user-prompt-submit" => try userPromptSubmit(ctx, opts, repo, agent),
         .@"pre-tool-use" => try preToolUse(ctx, opts, onConflict(environ_map, opts), repo, agent, obj),
+        .@"post-tool-use" => try postToolUse(ctx, opts, repo, agent),
         .@"session-end" => try sessionEnd(ctx, opts, agent),
     }
 }
@@ -104,30 +111,98 @@ fn sessionStart(
     , .{ agent, agent, agent });
     if (!fetched) try w.writeAll("(Could not fetch refs/agents/* from the remote; the list below may be out of date.)\n");
 
+    try writeOthers(ctx, w, statuses, agent, now, opts.stale_after_s);
+    try writeEventContext(ctx.out, "SessionStart", aw.written());
+}
+
+/// "Active agents now:" and one line per active agent other than `agent`.
+fn writeOthers(ctx: *common.Context, w: *Io.Writer, statuses: []const AgentStatus, agent: []const u8, now: i64, stale_after_s: i64) !void {
     var others: usize = 0;
     for (statuses) |s| {
-        if (std.mem.eql(u8, s.agent_id, agent) or !s.isActive(now, opts.stale_after_s)) continue;
+        if (std.mem.eql(u8, s.agent_id, agent) or !s.isActive(now, stale_after_s)) continue;
         if (others == 0) try w.writeAll("Active agents now:\n");
         others += 1;
-        try w.print("- {s}: {t}, {s} ago", .{ s.agent_id, s.state, try common.fmtAge(ctx.arena, s.ageSeconds(now)) });
-        if (s.plan_id) |p| try w.print(", plan {s}", .{try common.sanitize(ctx.arena, p)});
-        if (s.files.len > 0) try w.print(", files {s}", .{try common.sanitize(ctx.arena, try std.mem.join(ctx.arena, ",", s.files))});
-        if (s.msg) |m| try w.print(", \"{s}\"", .{try common.sanitize(ctx.arena, m)});
+        try w.writeAll("- ");
+        try writeStatus(ctx, w, s, now);
         try w.writeByte('\n');
     }
     if (others == 0) try w.writeAll("No other agent is active right now.\n");
+}
 
-    var s: std.json.Stringify = .{ .writer = ctx.out };
+/// "alice: working, 5m ago, plan P1, files src,docs, "msg"".
+fn writeStatus(ctx: *common.Context, w: *Io.Writer, s: AgentStatus, now: i64) !void {
+    try w.print("{s}: {t}, {s} ago", .{ s.agent_id, s.state, try common.fmtAge(ctx.arena, s.ageSeconds(now)) });
+    if (s.plan_id) |p| try w.print(", plan {s}", .{try common.sanitize(ctx.arena, p)});
+    if (s.files.len > 0) try w.print(", files {s}", .{try common.sanitize(ctx.arena, try std.mem.join(ctx.arena, ",", s.files))});
+    if (s.msg) |m| try w.print(", \"{s}\"", .{try common.sanitize(ctx.arena, m)});
+}
+
+/// Context for Claude from a SessionStart or UserPromptSubmit hook.
+fn writeEventContext(out: *Io.Writer, event: []const u8, text: []const u8) !void {
+    var s: std.json.Stringify = .{ .writer = out };
     try s.beginObject();
     try s.objectField("hookSpecificOutput");
     try s.beginObject();
     try s.objectField("hookEventName");
-    try s.write("SessionStart");
+    try s.write(event);
     try s.objectField("additionalContext");
-    try s.write(aw.written());
+    try s.write(text);
     try s.endObject();
     try s.endObject();
-    try ctx.out.writeByte('\n');
+    try out.writeByte('\n');
+}
+
+/// Keeps the agent's status current while it works, also when it does not
+/// edit: fetches (at most every --fetch-interval) and pushes a working or
+/// blocked status again once it is --refresh-after old, so that agents on
+/// other machines do not see it go stale.
+fn heartbeat(ctx: *common.Context, opts: args.HookArgs, repo: Repo, agent: []const u8) ![]AgentStatus {
+    _ = fetch(ctx, opts, repo, agent, false);
+    const statuses = try ctx.loadStatuses();
+    const now = ctx.now();
+    const own = findOwn(statuses, agent) orelse return statuses;
+    if (own.state == .idle or own.ageSeconds(now) < opts.refresh_after_s) return statuses;
+    try status_cmd.write(ctx, .{ .agent = agent, .state = own.state, .plan = own.plan_id, .files = own.files, .msg = own.msg });
+    if (!opts.no_push) ctx.git.pushAgent(opts.remote, agent) catch |err| switch (err) {
+        error.GitFailed => warn("refreshed the status locally, but the push to '{s}' failed: {s}", .{ opts.remote, ctx.git.last_error }),
+        else => return err,
+    };
+    return statuses;
+}
+
+/// After every tool call: a heartbeat, at most once a minute per agent, so
+/// that most calls cost one git process.
+fn postToolUse(ctx: *common.Context, opts: args.HookArgs, repo: Repo, agent: []const u8) !void {
+    const stamp = try std.fmt.allocPrint(ctx.arena, "{s}/git-agents-heartbeat-{s}", .{ repo.git_dir, agent });
+    const now = ctx.now();
+    if (readStamp(ctx, stamp)) |last| if (now - last >= 0 and now - last < heartbeat_interval_s) return;
+    writeStamp(ctx, stamp, now);
+    _ = try heartbeat(ctx, opts, repo, agent);
+}
+
+/// Before Claude handles a prompt: a heartbeat, then a note with the own
+/// status, the other active agents, and a reminder to publish a new task.
+fn userPromptSubmit(ctx: *common.Context, opts: args.HookArgs, repo: Repo, agent: []const u8) !void {
+    const statuses = try heartbeat(ctx, opts, repo, agent);
+    const now = ctx.now();
+
+    var aw: Io.Writer.Allocating = .init(ctx.arena);
+    const w = &aw.writer;
+    try w.print("git-agents: you are agent \"{s}\"; ", .{agent});
+    const own = findOwn(statuses, agent);
+    if (own != null and own.?.state != .idle and !own.?.isStale(now, opts.stale_after_s)) {
+        try w.writeAll("your status is ");
+        try writeStatus(ctx, w, own.?, now);
+        try w.writeAll(".\n");
+    } else {
+        try w.writeAll("your status is idle, nothing claimed.\n");
+    }
+    try w.writeAll(
+        \\If this request starts a new task, publish it before you begin: the git-agents MCP tool set_status (state working, plan, msg, the files or directories you will change) or `git agents status --state working --files <paths> --plan <id> --msg "<what>" --push`. When a task is done, set state idle.
+        \\
+    );
+    try writeOthers(ctx, w, statuses, agent, now, opts.stale_after_s);
+    try writeEventContext(ctx.out, "UserPromptSubmit", aw.written());
 }
 
 fn preToolUse(ctx: *common.Context, opts: args.HookArgs, on_conflict: args.OnConflict, repo: Repo, agent: []const u8, obj: std.json.ObjectMap) !void {
@@ -162,7 +237,7 @@ fn preToolUse(ctx: *common.Context, opts: args.HookArgs, on_conflict: args.OnCon
                     \\You are agent "{s}". Your edit goes ahead and the file is now claimed by you too. Keep your change compatible with theirs, since both edits will have to be merged, and tell the user that you both work on it.
                 , .{agent});
                 // No permission decision: the edit goes through the usual checks.
-                try writeContext(ctx.out, aw.written());
+                try writeEventContext(ctx.out, "PreToolUse", aw.written());
             },
             .ask, .deny => {
                 try w.print(
@@ -194,7 +269,7 @@ fn claim(ctx: *common.Context, opts: args.HookArgs, statuses: []const AgentStatu
             for (own.files) |f| {
                 if (contains(f, path)) covered = true;
             }
-            if (covered and own.state == .working and own.ageSeconds(now) < refresh_after_s) return;
+            if (covered and own.state == .working and own.ageSeconds(now) < opts.refresh_after_s) return;
         }
     }
     if (!covered) try files.append(ctx.arena, path);
@@ -223,21 +298,6 @@ fn sessionEnd(ctx: *common.Context, opts: args.HookArgs, agent: []const u8) !voi
     };
 }
 
-/// Context for Claude about the edit, without a permission decision.
-fn writeContext(out: *Io.Writer, text: []const u8) !void {
-    var s: std.json.Stringify = .{ .writer = out };
-    try s.beginObject();
-    try s.objectField("hookSpecificOutput");
-    try s.beginObject();
-    try s.objectField("hookEventName");
-    try s.write("PreToolUse");
-    try s.objectField("additionalContext");
-    try s.write(text);
-    try s.endObject();
-    try s.endObject();
-    try out.writeByte('\n');
-}
-
 fn writeDecision(out: *Io.Writer, decision: []const u8, reason: []const u8) !void {
     var s: std.json.Stringify = .{ .writer = out };
     try s.beginObject();
@@ -261,20 +321,26 @@ fn fetch(ctx: *common.Context, opts: args.HookArgs, repo: Repo, agent: []const u
     const stamp = std.fs.path.join(ctx.arena, &.{ repo.git_dir, fetch_stamp }) catch return false;
     const now = ctx.now();
     if (!force) {
-        const last = blk: {
-            const bytes = Io.Dir.cwd().readFileAlloc(ctx.io, stamp, ctx.arena, .limited(64)) catch break :blk null;
-            break :blk std.fmt.parseInt(i64, std.mem.trim(u8, bytes, " \r\n"), 10) catch null;
-        };
-        if (last) |t| if (now - t >= 0 and now - t < opts.fetch_interval_s) return true;
+        if (readStamp(ctx, stamp)) |t| if (now - t >= 0 and now - t < opts.fetch_interval_s) return true;
     }
     // Stamp first: a failing fetch (no remote) is not retried on every edit.
-    const text = std.fmt.allocPrint(ctx.arena, "{d}\n", .{now}) catch return false;
-    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = stamp, .data = text }) catch {};
+    writeStamp(ctx, stamp, now);
     ctx.git.fetchAgents(opts.remote, agent) catch |err| {
         if (err == error.GitFailed) warn("fetch from '{s}' failed: {s}", .{ opts.remote, ctx.git.last_error });
         return false;
     };
     return true;
+}
+
+/// The unix time in a stamp file, or null.
+fn readStamp(ctx: *common.Context, path: []const u8) ?i64 {
+    const bytes = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.arena, .limited(64)) catch return null;
+    return std.fmt.parseInt(i64, std.mem.trim(u8, bytes, " \r\n"), 10) catch null;
+}
+
+fn writeStamp(ctx: *common.Context, path: []const u8, now: i64) void {
+    const text = std.fmt.allocPrint(ctx.arena, "{d}\n", .{now}) catch return;
+    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = text }) catch {};
 }
 
 fn appendLine(ctx: *common.Context, path: []const u8, line: []const u8) !void {

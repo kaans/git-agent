@@ -151,7 +151,7 @@ git agents list   [--active-only] [--fetch]
 git agents check  --files <p1,p2> [--agent <id>] [--fetch]
 git agents watch  [--interval <seconds>] [--all] [--count <n>]
 git agents tui    [--interval <seconds>] [--all]
-git agents hook   <session-start|pre-tool-use|session-end> [--on-conflict <allow|ask|deny>] [--fetch-interval <seconds>] [--no-push]
+git agents hook   <session-start|user-prompt-submit|pre-tool-use|post-tool-use|session-end> [--on-conflict <allow|ask|deny>] [--fetch-interval <seconds>] [--refresh-after <seconds>] [--no-push]
 git agents mcp    [--repo <dir>]
 ```
 
@@ -272,7 +272,9 @@ What a session then does by itself:
 | When | What happens |
 |------|--------------|
 | Session start | Fetches `refs/agents/*` and tells Claude its agent id and what the other active agents work on. The id is `$GIT_AGENTS_ID` if set, else `claude-` plus the first 8 characters of the session id; it is exported to the session's shell commands. |
+| Each prompt | A heartbeat (below), then a short note for Claude: its own status, the other active agents, and a reminder to publish a new task (plan, message, files) with `set_status` before it begins. Plan and message change only when Claude publishes them; the hooks only add files. |
 | Before `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | Fetches (at most every 30 s). Adds the file to the agent's claims and pushes them. If another active agent claims the file too, the edit still goes ahead, and Claude is told who holds it and why. With `--on-conflict ask` (or `GIT_AGENTS_ON_CONFLICT=ask`) the user is asked first, with `--on-conflict deny` the edit is refused; in both cases the file is not claimed. |
+| After every tool call | A heartbeat, at most once a minute: fetches (at most every 30 s), and while the agent is working or blocked, pushes its status again once it is 10 minutes old. So agents on other machines see it as active while it reads or runs tests, and see new claims within seconds. |
 | Session end | Sets the agent idle and pushes, so its files are free again. |
 
 The MCP server gives Claude three tools: `list_agents`, `check_files` and
@@ -285,8 +287,10 @@ Without the plugin, the same hooks go into `.claude/settings.json`:
 {
   "hooks": {
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "git-agents hook session-start" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "git-agents hook user-prompt-submit" }] }],
     "PreToolUse": [{ "matcher": "Edit|Write|MultiEdit|NotebookEdit",
                      "hooks": [{ "type": "command", "command": "git-agents hook pre-tool-use" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "git-agents hook post-tool-use" }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "git-agents hook session-end", "timeout": 15 }] }]
   }
 }
@@ -299,7 +303,9 @@ edit of a file another agent claims: go ahead and tell Claude (`allow`, the
 default), ask the user (`ask`), or refuse it (`deny`). With the plugin, set
 `GIT_AGENTS_ON_CONFLICT` instead, e.g. in `.claude/settings.json`:
 `{ "env": { "GIT_AGENTS_ON_CONFLICT": "ask" } }`. Further:
-`--fetch-interval <seconds>` changes the 30 s fetch throttle; `--no-push`
+`--fetch-interval <seconds>` changes the 30 s fetch throttle;
+`--refresh-after <seconds>` the 10 minutes after which a working status is
+pushed again; `--no-push`
 keeps claims local (agents on one machine); `--agent`, `--remote` and
 `--stale-after` as for the other commands. A hook never fails a session: if
 git or the remote fails, it warns on stderr and lets the tool run.

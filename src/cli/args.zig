@@ -20,7 +20,9 @@ pub const Command = union(enum) {
     help,
 };
 
-pub const HookEvent = enum { @"session-start", @"pre-tool-use", @"session-end" };
+pub const HookEvent = enum { @"session-start", @"user-prompt-submit", @"pre-tool-use", @"post-tool-use", @"session-end" };
+
+const hook_events = "session-start, user-prompt-submit, pre-tool-use, post-tool-use or session-end";
 
 /// What the pre-tool-use hook does when another active agent claims the file:
 /// allow the edit and tell Claude, ask the user, or deny the edit.
@@ -37,6 +39,8 @@ pub const HookArgs = struct {
     on_conflict: ?OnConflict = null,
     /// Fetch refs/agents/* at most this often before an edit.
     fetch_interval_s: u32 = 30,
+    /// A working or blocked status is pushed again when it is this old.
+    refresh_after_s: u32 = 10 * 60,
     /// Write claims locally only.
     no_push: bool = false,
 };
@@ -257,9 +261,9 @@ pub fn parse(
     }
 
     if (std.mem.eql(u8, cmd, "hook")) {
-        if (p.argv.len == 0) return p.fail(error.MissingRequired, "hook requires an event: session-start, pre-tool-use or session-end", .{});
+        if (p.argv.len == 0) return p.fail(error.MissingRequired, "hook requires an event: " ++ hook_events, .{});
         const event = std.meta.stringToEnum(HookEvent, p.argv[0]) orelse
-            return p.fail(error.InvalidValue, "unknown hook event '{s}' (expected session-start, pre-tool-use or session-end)", .{p.argv[0]});
+            return p.fail(error.InvalidValue, "unknown hook event '{s}' (expected " ++ hook_events ++ ")", .{p.argv[0]});
         p.i = 1;
         var h: HookArgs = .{ .event = event };
         while (try p.next()) |opt| {
@@ -275,6 +279,8 @@ pub fn parse(
                     return p.fail(error.InvalidValue, "invalid --on-conflict '{s}' (expected allow, ask or deny)", .{v});
             } else if (p.is(opt, "--fetch-interval")) {
                 h.fetch_interval_s = try p.int(u32, 0);
+            } else if (p.is(opt, "--refresh-after")) {
+                h.refresh_after_s = try p.int(u32, 0);
             } else if (p.is(opt, "--no-push")) {
                 h.no_push = try p.flag();
             } else return p.unknown(opt);
@@ -463,6 +469,8 @@ test "hook and mcp" {
 
     const h = (try testParse(arena, &.{ "hook", "pre-tool-use", "--on-conflict=ask", "--no-push" })).hook;
     try t.expectEqual(HookEvent.@"pre-tool-use", h.event);
+    try t.expectEqual(@as(u32, 600), h.refresh_after_s);
+    try t.expectEqual(HookEvent.@"post-tool-use", (try testParse(arena, &.{ "hook", "post-tool-use", "--refresh-after", "0" })).hook.event);
     try t.expectEqual(OnConflict.ask, h.on_conflict.?);
     try t.expect((try testParse(arena, &.{ "hook", "pre-tool-use" })).hook.on_conflict == null);
     try t.expect(h.no_push);

@@ -457,3 +457,45 @@ test "mcp server lists, checks and sets status" {
 
     try expectContains((try f.agents("b", &.{ "list", "--fetch" })).stdout, "mcpbot");
 }
+
+test "heartbeat hooks keep a working status fresh and remind of new tasks" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const ref = "refs/agents/claude-aaaa1111";
+
+    _ = try f.agentsInput("a", &.{ "hook", "pre-tool-use" }, try f.hookInput("AAAA1111-2222", "a", "Write", f.path("a/src/x.zig")));
+    const first = try f.out("remote.git", &.{ "git", "rev-parse", ref });
+
+    // A prompt: the own status, a reminder and the others; nothing to push yet.
+    const prompt_a = try f.agentsInput("a", &.{ "hook", "user-prompt-submit" }, try f.hookInput("AAAA1111-2222", "a", null, null));
+    try t.expectEqual(@as(u8, 0), prompt_a.code);
+    try expectContains(prompt_a.stdout, "\"hookEventName\":\"UserPromptSubmit\"");
+    try expectContains(prompt_a.stdout, "your status is claude-aaaa1111: working");
+    try expectContains(prompt_a.stdout, "files src/x.zig");
+    try expectContains(prompt_a.stdout, "If this request starts a new task, publish it");
+    try expectContains(prompt_a.stdout, "No other agent is active");
+    try t.expectEqualStrings(first, try f.out("remote.git", &.{ "git", "rev-parse", ref }));
+
+    const prompt_b = try f.agentsInput("b", &.{ "hook", "user-prompt-submit" }, try f.hookInput("bbbb2222", "b", null, null));
+    try expectContains(prompt_b.stdout, "your status is idle, nothing claimed");
+    try expectContains(prompt_b.stdout, "- claude-aaaa1111: working");
+
+    // After any tool, a status older than --refresh-after is pushed again
+    // with the same claims; within a minute the next tool call does nothing.
+    try io.sleep(.fromMilliseconds(1100), .awake);
+    try t.expectEqualStrings("", (try f.agentsInput("a", &.{ "hook", "post-tool-use", "--refresh-after", "0" }, try f.hookInput("AAAA1111-2222", "a", "Bash", "x"))).stdout);
+    const second = try f.out("remote.git", &.{ "git", "rev-parse", ref });
+    try t.expect(!std.mem.eql(u8, first, second));
+    try expectContains((try f.agents("b", &.{ "list", "--fetch" })).stdout, "  src/x.zig");
+    try io.sleep(.fromMilliseconds(1100), .awake);
+    _ = try f.agentsInput("a", &.{ "hook", "post-tool-use", "--refresh-after", "0" }, try f.hookInput("AAAA1111-2222", "a", "Bash", "x"));
+    try t.expectEqualStrings(second, try f.out("remote.git", &.{ "git", "rev-parse", ref }));
+
+    // An idle agent is not refreshed.
+    _ = try f.agentsInput("a", &.{ "hook", "session-end" }, try f.hookInput("AAAA1111-2222", "a", null, null));
+    const idle = try f.out("remote.git", &.{ "git", "rev-parse", ref });
+    try io.sleep(.fromMilliseconds(1100), .awake);
+    _ = try f.agentsInput("a", &.{ "hook", "user-prompt-submit", "--refresh-after", "0" }, try f.hookInput("AAAA1111-2222", "a", null, null));
+    try t.expectEqualStrings(idle, try f.out("remote.git", &.{ "git", "rev-parse", ref }));
+}

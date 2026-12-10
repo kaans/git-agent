@@ -55,8 +55,9 @@ pub const usage =
     \\      Live monitor; fetches refs/agents/* with backoff.
     \\  tui    [--interval <seconds>] [--all]
     \\      Interactive terminal UI: agents, claimed files and conflicts.
-    \\  hook   <session-start|pre-tool-use|session-end> [--on-conflict <allow|ask|deny>]
-    \\         [--fetch-interval <seconds>] [--no-push]
+    \\  hook   <session-start|user-prompt-submit|pre-tool-use|post-tool-use|session-end>
+    \\         [--on-conflict <allow|ask|deny>] [--fetch-interval <seconds>]
+    \\         [--refresh-after <seconds>] [--no-push]
     \\      Claude Code hook (event JSON on stdin): claims edited files for this
     \\      agent; warns about (or asks, denies) edits of files others claim.
     \\  mcp    [--repo <dir>]
