@@ -1,0 +1,24 @@
+name: setup
+description: >-
+  Zig at mise.toml's version. For ci.yml and release.yml, after
+  actions/checkout.
+
+inputs:
+  cache:
+    description: Zig's caches. Off where the release is built.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # mise.toml pins Zig for everyone; CI takes the same version.
+    - id: zig
+      shell: sh
+      run: |
+        version=$(sed -n 's/^zig = "\(.*\)"$/\1/p' mise.toml)
+        [ -n "$version" ] || { echo "::error file=mise.toml::no zig version"; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: EuroZig/setup-zig@v3
+      with:
+        version: ${{ steps.zig.outputs.version }}
+        use-cache: ${{ inputs.cache }}

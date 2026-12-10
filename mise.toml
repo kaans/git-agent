@@ -1,0 +1,4 @@
+# Tools for this repository. CI installs the same Zig version (see
+# .github/actions/setup); the dev container pins it in its Dockerfile.
+[tools]
+zig = "0.17.1"

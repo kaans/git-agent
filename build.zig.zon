@@ -18,5 +18,7 @@
         "src",
         "tests",
         "README.md",
+        "THIRD_PARTY_LICENSES",
+        "install.sh",
     },
 }

@@ -1,0 +1,126 @@
+# On a `vX.Y.Z` tag: checks that build.zig.zon has the tag's version, runs
+# the tests natively on Linux and macOS (x86_64 and aarch64), and only then
+# has `zig build release` cross-compile the archives for every target and
+# publishes the GitHub release with them and SHA256SUMS. install.sh installs
+# from there.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Read-only for check and test; only release writes (the GitHub release).
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the version
+        id: version
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          zon=$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' build.zig.zon)
+          if [ "$version" != "$zon" ]; then
+            echo "::error file=build.zig.zon::the tag is $version, build.zig.zon has $zon"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # The gate: every platform the release targets, natively.
+  test:
+    needs: check
+    name: test ${{ matrix.platform.name }}
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        platform:
+          - { name: x86_64-linux, runner: ubuntu-24.04 }
+          - { name: aarch64-linux, runner: ubuntu-24.04-arm }
+          - { name: x86_64-macos, runner: macos-15-intel }
+          - { name: aarch64-macos, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: zig build test --summary line
+      - run: zig build test-integration --summary line
+      - run: zig build test -Dtui=false --summary line
+
+  release:
+    needs: [check, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # No Zig cache: nothing built elsewhere goes into what is published.
+      - uses: ./.github/actions/setup
+        with:
+          cache: false
+
+      - name: Build
+        run: zig build release --summary line
+
+      # The runner's own archive; the others are cross-compiled from the
+      # same code.
+      - name: Smoke test
+        run: |
+          cd zig-out/release
+          sha256sum -c SHA256SUMS
+          name="git-agents-$VERSION-x86_64-linux"
+          tar -xzf "$name.tar.gz"
+          test "$("$name/bin/git-agents" version)" = "git-agents version $VERSION"
+          "$name/bin/git-agents" help | grep -q '^usage: git agents'
+          "$name/bin/git-agents" tui --help > /dev/null
+          rm -rf "$name"
+
+      # install.sh as users run it, on these archives instead of downloads.
+      - name: Install with install.sh
+        run: |
+          prefix="$RUNNER_TEMP/prefix"
+          sh install.sh --from zig-out/release --version "$VERSION" --prefix "$prefix"
+          test "$("$prefix/bin/git-agents" version)" = "git-agents version $VERSION"
+          test -x "$prefix/bin/update-git-agents"
+          test -f "$prefix/share/doc/git-agents/THIRD_PARTY_LICENSES"
+          # Again over it, as an update does.
+          sh install.sh --from zig-out/release --version "$VERSION" --prefix "$prefix"
+          # Uninstalling removes all of it and nothing else.
+          mkdir -p "$prefix/share/doc/other" && touch "$prefix/bin/other" "$prefix/share/doc/other/README"
+          sh install.sh --uninstall --prefix "$prefix"
+          left=$(cd "$prefix" && find . ! -type d | sort | tr '\n' ' ')
+          if [ "$left" != "./bin/other ./share/doc/other/README " ]; then
+            echo "::error::--uninstall left or removed the wrong files: $left"
+            exit 1
+          fi
+
+      # On a rerun the release may be there already, a draft if an upload
+      # failed: its archives are replaced and it is published.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -- zig-out/release/*.tar.gz zig-out/release/SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$@"
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "v$VERSION" --generate-notes "$@"
+          fi

@@ -13,6 +13,7 @@ pub const Command = union(enum) {
     check: CheckArgs,
     watch: WatchArgs,
     tui: TuiArgs,
+    version,
     help,
 };
 
@@ -85,6 +86,7 @@ pub fn parse(
     var p: Parser = .{ .arena = arena, .argv = argv[1..], .diag = diag };
 
     if (isAny(cmd, &.{ "help", "-h", "--help" })) return .help;
+    if (isAny(cmd, &.{ "version", "--version" })) return .version;
     for (argv[1..]) |a| if (isAny(a, &.{ "-h", "--help" })) return .help;
 
     var agent: ?[]const u8 = default_agent;
@@ -359,6 +361,8 @@ test "list, check and watch" {
 
     try t.expect((try testParse(arena, &.{})) == .help);
     try t.expect((try testParse(arena, &.{ "list", "--help" })) == .help);
+    try t.expect((try testParse(arena, &.{"version"})) == .version);
+    try t.expect((try testParse(arena, &.{"--version"})) == .version);
 }
 
 test "usage errors" {

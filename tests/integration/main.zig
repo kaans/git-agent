@@ -253,6 +253,7 @@ test "usage errors and empty repositories" {
     try t.expectEqual(@as(u8, 2), (try f.agents("a", &.{ "status", "--agent", "alice" })).code);
     try t.expectEqual(@as(u8, 2), (try f.agents("a", &.{"bogus"})).code);
     try t.expectEqual(@as(u8, 0), (try f.agents("a", &.{"--help"})).code);
+    try t.expectEqualStrings("git-agents version " ++ build_options.version ++ "\n", (try f.agents("a", &.{"version"})).stdout);
 
     // $GIT_AGENTS_ID is the default for --agent.
     try f.env.put("GIT_AGENTS_ID", "envbot");

@@ -8,6 +8,60 @@ and merge conflicts. The working tree and the index are never touched.
 
 The binary is named `git-agents`, so once it is on `PATH`, git runs it as `git agents`.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kaans/git-agent/master/install.sh | sh
+```
+
+`install.sh` downloads the latest [release](https://github.com/kaans/git-agent/releases)
+for your machine (Linux and macOS, x86_64 and aarch64), checks it against the
+release's `SHA256SUMS` and unpacks it into `~/.local`. With `~/.local/bin` on
+`PATH`, `git agents` then works in every repository.
+
+- Options go after `sh -s --`: `--version 0.1.0`, `--prefix /usr/local`. For a
+  prefix you can't write to, pipe it into `sudo sh -s -- --prefix /usr/local`.
+- It doesn't touch your shell configuration: if `<prefix>/bin` isn't on
+  `PATH`, it says so.
+- To read it first, download it and run `sh install.sh`.
+- `update-git-agents`, installed next to `git-agents`, updates with the same
+  prefix; extra arguments (`--version`, `--no-verify`) go to `install.sh`.
+- `--no-verify` skips the checksum check, for that run only.
+- `update-git-agents --uninstall` (or `install.sh --uninstall --prefix <dir>`)
+  removes everything it installed, and nothing else. The agent refs in your
+  repositories stay.
+- While the repository is private, the plain download is refused. With the
+  [GitHub CLI](https://cli.github.com/) signed in (`gh auth login`),
+  `install.sh` and `update-git-agents` use it instead; get the script itself
+  with `gh api repos/kaans/git-agent/contents/install.sh -H "Accept: application/vnd.github.raw" | sh`.
+
+To install an archive by hand, unpack it into a prefix with `bin/` on your `PATH`:
+
+```sh
+gh release download v0.1.0 --repo kaans/git-agent --pattern '*-x86_64-linux.tar.gz'
+tar -xzf git-agents-0.1.0-x86_64-linux.tar.gz --strip-components=1 -C ~/.local
+```
+
+From source (needs Zig 0.17.1):
+
+```sh
+zig build -Doptimize=ReleaseSafe --prefix ~/.local     # -> ~/.local/bin/git-agents
+```
+
+or build the release archives and install from them:
+
+```sh
+zig build release                                       # -> zig-out/release/
+sh install.sh --from zig-out/release --version 0.1.0
+```
+
+### Releasing
+
+Set the version in `build.zig.zon`, commit, and push a tag `v<version>`.
+`.github/workflows/release.yml` then checks the version, runs the tests on
+Linux and macOS, cross-compiles the archives with `zig build release` and
+publishes the GitHub release with them and `SHA256SUMS`.
+
 ## Commands
 
 ```
@@ -154,6 +208,7 @@ zig build -Dtui=false              # without the terminal UI (no libvaxis)
 zig build run -- list
 zig build test                     # unit tests (library and TUI)
 zig build test-integration         # local bare repo as remote, two simulated agents
+zig build release                  # archives for every target + SHA256SUMS in zig-out/release/
 ```
 
 ### Issues
@@ -175,7 +230,9 @@ git push origin 'refs/issues/*'    # publish issues
 ## Layout
 
 ```
-build.zig                 build script (exe, run, test, test-integration)
+build.zig                 build script (exe, run, test, test-integration, release)
+install.sh                installer for release archives (also update and uninstall)
+.github/                  CI and release workflows
 src/main.zig              process entry point
 src/root.zig              library root (used by the exe and the tests)
 src/cli/args.zig          argument parser

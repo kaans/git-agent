@@ -19,6 +19,9 @@ pub const commands = struct {
 /// Environment variable that provides the default for --agent.
 pub const agent_env_var = "GIT_AGENTS_ID";
 
+/// The version of this build, from build.zig.zon.
+pub const version: []const u8 = @import("build_info").version;
+
 pub const exit_usage: u8 = 2;
 pub const exit_failure: u8 = 3;
 
@@ -50,6 +53,8 @@ pub const usage =
     \\      Live monitor; fetches refs/agents/* with backoff.
     \\  tui    [--interval <seconds>] [--all]
     \\      Interactive terminal UI: agents, claimed files and conflicts.
+    \\  version
+    \\      Print the version.
     \\
     \\common options:
     \\  --agent <id>             own agent id (default: $GIT_AGENTS_ID)
@@ -86,6 +91,10 @@ pub fn run(env: Env, argv: []const []const u8) u8 {
     const result = switch (command) {
         .help => blk: {
             out.writeAll(usage) catch {};
+            break :blk @as(anyerror!u8, 0);
+        },
+        .version => blk: {
+            out.print("git-agents version {s}\n", .{version}) catch {};
             break :blk @as(anyerror!u8, 0);
         },
         .status => |o| commands.status.run(&ctx, o),
