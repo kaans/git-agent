@@ -86,6 +86,13 @@ pub fn run(env: Env, argv: []const []const u8) u8 {
             std.debug.print("git-agents: out of memory\n", .{});
             return exit_failure;
         }
+        // A Claude Code hook must not fail with 2: that blocks the prompt
+        // or the tool. A plugin newer than this binary may use events or
+        // options it does not know yet.
+        if (argv.len > 0 and std.mem.eql(u8, argv[0], "hook")) {
+            std.debug.print("git-agents hook: {s} (ignored; update git-agents)\n", .{diag.message});
+            return 0;
+        }
         std.debug.print("git-agents: {s}\n\n{s}", .{ diag.message, usage });
         return exit_usage;
     };

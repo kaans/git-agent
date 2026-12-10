@@ -321,6 +321,9 @@ test "usage errors and empty repositories" {
     try t.expectEqual(@as(u8, 2), (try f.agents("a", &.{ "status", "--agent", "../evil", "--state", "idle" })).code);
     try t.expectEqual(@as(u8, 2), (try f.agents("a", &.{ "status", "--agent", "alice" })).code);
     try t.expectEqual(@as(u8, 2), (try f.agents("a", &.{"bogus"})).code);
+    // Hooks never exit 2 (it would block Claude), not even for unknown events.
+    try t.expectEqual(@as(u8, 0), (try f.agents("a", &.{ "hook", "some-future-event" })).code);
+    try t.expectEqual(@as(u8, 0), (try f.agents("a", &.{ "hook", "pre-tool-use", "--future-option" })).code);
     try t.expectEqual(@as(u8, 0), (try f.agents("a", &.{"--help"})).code);
     try t.expectEqualStrings("git-agents version " ++ build_options.version ++ "\n", (try f.agents("a", &.{"version"})).stdout);
 

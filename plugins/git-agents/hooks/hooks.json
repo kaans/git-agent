@@ -7,7 +7,7 @@
     ],
     "UserPromptSubmit": [
       {
-        "hooks": [{ "type": "command", "command": "git-agents hook user-prompt-submit", "timeout": 30 }]
+        "hooks": [{ "type": "command", "command": "git-agents hook user-prompt-submit || true", "timeout": 30 }]
       }
     ],
     "PreToolUse": [
@@ -18,7 +18,7 @@
     ],
     "PostToolUse": [
       {
-        "hooks": [{ "type": "command", "command": "git-agents hook post-tool-use", "timeout": 30 }]
+        "hooks": [{ "type": "command", "command": "git-agents hook post-tool-use || true", "timeout": 30 }]
       }
     ],
     "SessionEnd": [
