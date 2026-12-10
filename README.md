@@ -4,25 +4,111 @@ A small CLI, written in Zig, that lets AI agents working in parallel on the same
 repository tell each other what they are working on. Agents may run on different
 machines and for different developers. Status updates are stored as commits under
 `refs/agents/<agent-id>` and synced via git, so agents can avoid duplicate work
-and merge conflicts. The working tree is never touched.
+and merge conflicts. The working tree and the index are never touched.
 
 The binary is named `git-agents`, so once it is on `PATH`, git runs it as `git agents`.
 
-> Status: scaffolding only. Commands are stubs.
-
-## Commands (MVP)
+## Commands
 
 ```
 git agents status --agent <id> --state <working|idle|blocked> [--plan <plan-id>] [--files <p1,p2>] [--msg "<text>"] [--push]
-git agents list   [--active-only]
-git agents check  --files <p1,p2>          # exit != 0 on overlap with other active agents
-git agents watch  [--interval <seconds>]   # live monitor, fetch with backoff
+git agents list   [--active-only] [--fetch]
+git agents check  --files <p1,p2> [--agent <id>] [--fetch]
+git agents watch  [--interval <seconds>] [--all] [--count <n>]
 ```
+
+Options shared by the commands:
+
+| Option | Meaning |
+|--------|---------|
+| `--agent <id>` | Own agent id, 1-64 chars of `A-Z a-z 0-9 . _ -`. Defaults to `$GIT_AGENTS_ID`. |
+| `--remote <name>` | Remote to sync with. Default `origin`. |
+| `--stale-after <seconds>` | Claims older than this are stale and ignored. Default 1800 (30 min). |
+| `--fetch` | Fetch `refs/agents/*` first (`list`, `check`). |
+
+Exit codes: `0` ok, `1` conflict found by `check`, `2` usage error, `3` git failure.
+
+### status
+
+Writes the agent's status to the local ref `refs/agents/<id>`; `--push` also
+publishes it to the ref of the same name on the remote. A status replaces the
+previous one. Paths in `--files` are relative to the repository root; a
+directory claims everything below it.
+
+```
+$ git agents status --agent alice --state working --plan PLAN-1 \
+      --files src/parser.zig,src/lib/ --msg "refactor parser" --push
+alice: working (pushed to origin)
+```
+
+Agents should repeat `status` while they work (at least every `--stale-after`
+seconds) and set `--state idle` when done.
+
+### list
+
+```
+$ git agents list --fetch
+AGENT  STATE            AGE  PLAN    FILES                   MESSAGE
+alice  working          2m   PLAN-1  src/parser.zig,src/lib  refactor parser
+bob    blocked (stale)  3h   -       docs/guide.md           waiting for review
+```
+
+`--active-only` hides idle and stale agents.
+
+### check
+
+Exits with `1` and prints one line per overlap if another active agent
+(`working` or `blocked`, not stale) claims one of the paths, a directory
+containing it, or a file below it. Pass `--agent` (or set `$GIT_AGENTS_ID`) so
+that your own claim is not reported.
+
+```
+$ git agents check --fetch --agent bob --files src/lib/util.zig
+conflict: src/lib/util.zig overlaps src/lib of agent alice (working, 2m ago, plan PLAN-1, "refactor parser")
+```
+
+### watch
+
+Live monitor. Fetches `refs/agents/*` in a loop and shows the active agents
+(`--all`: every agent). On a terminal the screen is redrawn after each fetch;
+when stdout is a pipe, the table is printed only when something changed, so an
+orchestrator agent can read it as a stream. `--count <n>` stops after n fetches.
+
+To stay clear of rate limits and abuse protection on forges such as GitHub or
+Codeberg, the delay between fetches adapts:
+
+- new updates arrived: back to `--interval` (default 10 s)
+- nothing changed: x1.5 per fetch, up to 6x the interval
+- fetch failed: x2 per failure, up to 5 minutes
+- every delay gets +/-10% jitter so that agents do not poll in lockstep
+
+## How it is stored
+
+- Every agent writes only to its own ref, `refs/agents/<agent-id>`, so pushes
+  from different agents never conflict.
+- The ref points to a parentless commit whose tree contains one blob, `s`, with
+  the encoded status. A new status replaces the old commit instead of building
+  a history, which keeps `.git/objects` and the transfers small; superseded
+  objects are removed by `git gc`.
+- Sync touches nothing but agent refs: fetch uses `+refs/agents/*:refs/agents/*`
+  with `--no-tags`, push sends only `+refs/agents/<id>:refs/agents/<id>`.
+  Branches, tags and `FETCH_HEAD` stay as they are.
+- A fetch mirrors the remote. A status written without `--push` is local only
+  and would be replaced by the next fetch, unless the fetching command knows
+  the own agent id (`--agent` / `$GIT_AGENTS_ID`), in which case that ref is
+  left out of the fetch.
+- The payload format lives behind `src/protocol/codec.zig`. The MVP uses a
+  compact line-based key-value format with a leading version byte (about 60
+  bytes for a typical status). It can be replaced by Protobuf or a custom
+  binary format without changes elsewhere.
+
+Not in the MVP: removing refs of agents that are gone (they show up as stale).
+Delete them with `git push origin :refs/agents/<id>` and `git update-ref -d refs/agents/<id>`.
 
 ## Development
 
 Open the folder in the dev container (`.devcontainer/`). It provides Zig 0.17.1,
-git and the Zig VS Code extension.
+git, git-native-issue and the Zig VS Code extension.
 
 ```
 zig build                          # -> zig-out/bin/git-agents (static on Linux)
@@ -32,17 +118,35 @@ zig build test                     # unit tests
 zig build test-integration         # local bare repo as remote, two simulated agents
 ```
 
+### Issues
+
+Issues are tracked in the repository itself with
+[git-native-issue](https://github.com/remenoscodes/git-native-issue)
+(`refs/issues/*`), not on a forge:
+
+```
+git issue ls                       # open issues (--all for closed ones too)
+git issue show <id>
+git issue create "<title>" -m "<description>" -l <label>
+git issue comment <id> -m "<text>"
+git issue state <id> --close -m "<why>"
+git issue init                     # once per clone: fetch issues from origin
+git push origin 'refs/issues/*'    # publish issues
+```
+
 ## Layout
 
 ```
 build.zig                 build script (exe, run, test, test-integration)
 src/main.zig              process entry point
 src/root.zig              library root (used by the exe and the tests)
-src/cli/                  argument parser and subcommand dispatch
+src/cli/args.zig          argument parser
+src/cli/cli.zig           subcommand dispatch, usage text, exit codes
+src/cli/common.zig        execution context, status loading, table rendering
 src/cli/commands/         status, list, check, watch
-src/git/plumbing.zig      wrapper for git plumbing (hash-object, commit-tree, update-ref, fetch, push)
-src/git/refs.zig          refs/agents/* naming and refspecs
-src/protocol/status.zig   wire-format independent data model
+src/git/plumbing.zig      wrapper for git plumbing (hash-object, mktree, commit-tree, update-ref, for-each-ref, cat-file, fetch, push)
+src/git/refs.zig          refs/agents/* naming, agent id validation, refspecs
+src/protocol/status.zig   wire-format independent data model, staleness, path overlap
 src/protocol/codec.zig    serialization boundary (swappable wire format)
 src/sync/backoff.zig      polling interval with backoff for watch
 tests/integration/        tests against a local bare repository

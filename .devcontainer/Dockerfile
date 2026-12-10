@@ -28,3 +28,17 @@ RUN set -eux; \
     rm /tmp/zig.tar.xz; \
     ln -s /opt/zig/zig /usr/local/bin/zig; \
     zig version
+
+# git-native-issue: issue tracking stored in git (refs/issues/*), used as
+# `git issue ...`. POSIX shell scripts, pinned release with checksum.
+ARG GIT_ISSUE_VERSION=1.3.3
+ARG GIT_ISSUE_SHA256=b4fb6f48e7aff280c624e93741f0337c3cdc8011fde37769602609a7aa7c9bf5
+RUN set -eux; \
+    NAME="git-native-issue-v${GIT_ISSUE_VERSION}"; \
+    curl -fsSL -o /tmp/git-issue.tar.gz "https://github.com/remenoscodes/git-native-issue/releases/download/v${GIT_ISSUE_VERSION}/${NAME}.tar.gz"; \
+    echo "${GIT_ISSUE_SHA256}  /tmp/git-issue.tar.gz" | sha256sum -c -; \
+    mkdir -p /tmp/git-issue; \
+    tar -xzf /tmp/git-issue.tar.gz -C /tmp/git-issue --strip-components=1; \
+    (cd /tmp/git-issue && ./install.sh /usr/local); \
+    rm -rf /tmp/git-issue /tmp/git-issue.tar.gz; \
+    git issue version

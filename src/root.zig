@@ -15,5 +15,17 @@ pub const sync = struct {
 };
 
 test {
-    @import("std").testing.refAllDecls(@This());
+    // Tests are only collected from files that are referenced from here.
+    _ = @import("cli/args.zig");
+    _ = @import("cli/cli.zig");
+    _ = @import("cli/common.zig");
+    _ = @import("cli/commands/status.zig");
+    _ = @import("cli/commands/list.zig");
+    _ = @import("cli/commands/check.zig");
+    _ = @import("cli/commands/watch.zig");
+    _ = @import("git/plumbing.zig");
+    _ = @import("git/refs.zig");
+    _ = @import("protocol/status.zig");
+    _ = @import("protocol/codec.zig");
+    _ = @import("sync/backoff.zig");
 }
