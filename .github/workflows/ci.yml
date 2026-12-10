@@ -154,12 +154,14 @@ jobs:
         shell: [powershell, pwsh]
     env:
       GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install, update and uninstall
-        shell: ${{ matrix.shell }}
         run: |
           $tag = gh release view --repo kaans/git-agent --json tagName --jq .tagName
           .\.github\scripts\install-release.ps1 -Version $tag.TrimStart('v')
