@@ -104,9 +104,15 @@ function Install-GitAgents {
         if (-not (Test-Path -LiteralPath $manifest)) {
             throw "nothing to uninstall: there is no $manifest"
         }
+        # Run through update-git-agents.cmd, that file must outlive this
+        # script: cmd.exe reads it again when the script returns, and a
+        # deleted batch file makes it fail.
+        $runningCmd = $null
+        if ($env:GIT_AGENTS_UPDATER) { $runningCmd = Join-Path $bin 'update-git-agents.cmd' }
         foreach ($rel in Get-Content -LiteralPath $manifest) {
             if (-not $rel) { continue }
             $path = Join-Path $Prefix $rel
+            if ($runningCmd -and (Same-Dir $path $runningCmd)) { continue }
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
         }
         Remove-Item -LiteralPath $manifest -Force
@@ -116,6 +122,12 @@ function Install-GitAgents {
             if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
                 Remove-Item -LiteralPath $dir -Force
             }
+        }
+        if ($runningCmd -and (Test-Path -LiteralPath $runningCmd)) {
+            # Deleted by a detached cmd.exe once the calling one has exited,
+            # with the folders if they are empty then.
+            $later = "/d /c ping -n 4 127.0.0.1 >nul & del /f /q `"$runningCmd`" & rd `"$bin`" 2>nul & rd `"$Prefix`" 2>nul"
+            Start-Process -FilePath cmd.exe -ArgumentList $later -WindowStyle Hidden
         }
         if ($onWindows -and -not $NoPath) {
             $entries = @((Get-UserPath) -split ';' | Where-Object { $_ -and -not (Same-Dir $_ $bin) })
@@ -203,6 +215,8 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not $script) { throw 'could not download install.ps1' }
 }
 $options = @{ Prefix = $prefix; Version = $Version; NoVerify = $NoVerify; Uninstall = $Uninstall; NoPath = $NoPath }
+# Tells install.ps1 that update-git-agents.cmd is running.
+$env:GIT_AGENTS_UPDATER = '1'
 & ([scriptblock]::Create($script)) @options
 '@
         # Only the .cmd is on Path: PowerShell would pick a .ps1 there over

@@ -23,12 +23,11 @@ try {
     $step = 'update-git-agents -Uninstall'
     & "$prefix\bin\update-git-agents.cmd" -Uninstall
     $code = $LASTEXITCODE
+    # The .cmd itself is deleted a few seconds later.
+    for ($i = 0; $i -lt 20 -and (Test-Path $prefix); $i++) { Start-Sleep -Milliseconds 500 }
     $left = if (Test-Path $prefix) { (Get-ChildItem -Recurse -Force -Name $prefix) -join ', ' } else { 'nothing' }
     Check ($code -eq 0) "update-git-agents -Uninstall exited $code; left: $left"
-    if (Test-Path $prefix) {
-        $left = (Get-ChildItem -Recurse -Force $prefix | ForEach-Object { $_.FullName }) -join ', '
-        throw "left after uninstall: $left"
-    }
+    Check (-not (Test-Path $prefix)) "left after uninstall: $left"
     Write-Output "::notice title=install-release::passed, LASTEXITCODE=$LASTEXITCODE"
 } catch {
     # Workflow commands need %, CR and LF escaped.
